@@ -20,6 +20,7 @@ import type { WebsitePlan } from "@/lib/validations/plan";
 import { ModelPicker, useModelChoice } from "@/components/ai/model-picker";
 import type { ModelChoiceId } from "@/lib/ai/models";
 import {
+  autoResumeDecision,
   FILE_SEQUENCE,
   initialSequenceState,
   isSequenceComplete,
@@ -90,6 +91,8 @@ export function AiPanel({
   const [modelChoice, setModelChoice] = useModelChoice();
   const [sequence, setSequence] = useState<SequenceState | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const stopRequestedRef = useRef(false);
+  const [autoResumeLabel, setAutoResumeLabel] = useState<string | null>(null);
   const streamPaneRef = useRef<HTMLPreElement | null>(null);
 
   // Mediator resume: pull stored file-by-file progress on mount
@@ -219,7 +222,10 @@ export function AiPanel({
       const data = (await response.json().catch(() => null)) as
         | { error?: string }
         | null;
-      throw new Error(data?.error ?? `Could not generate ${path}.`);
+      throw Object.assign(
+        new Error(data?.error ?? `Could not generate ${path}.`),
+        { status: response.status },
+      );
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -244,6 +250,7 @@ export function AiPanel({
         } else if (event.type === "error") {
           throw Object.assign(new Error(event.error), {
             partial: event.partial ?? null,
+            kind: event.kind ?? null,
           });
         }
       }
@@ -251,14 +258,36 @@ export function AiPanel({
     throw new Error(`The stream for ${path} ended early. Please retry.`);
   }
 
+  /** Stop cancels the in-flight stream AND any auto-resume loop. */
+  function stopGeneration() {
+    stopRequestedRef.current = true;
+    setAutoResumeLabel(null);
+    abortRef.current?.abort();
+  }
+
+  /** Cancellable pause between auto-resume attempts. */
+  async function autoResumePause(delayMs: number): Promise<boolean> {
+    const step = 100;
+    for (let waited = 0; waited < delayMs; waited += step) {
+      if (stopRequestedRef.current) return false;
+      await new Promise((resolve) => setTimeout(resolve, step));
+    }
+    return !stopRequestedRef.current;
+  }
+
   /**
    * File-by-file generation for slow models: stream each file live,
-   * keep completed files on failure, resume from the failed file.
+   * keep completed files on failure. Truncation/timeouts auto-
+   * continue from the stored partial up to 10 times per file —
+   * manual Resume only surfaces after auto attempts are exhausted,
+   * on a non-retryable error (missing key / signed out), or Stop.
    */
   async function runGenerateFileByFile(resume?: SequenceState) {
     setBusy("generate");
     setError(null);
     setNotice(null);
+    setAutoResumeLabel(null);
+    stopRequestedRef.current = false;
     let state = resume ?? initialSequenceState;
     setSequence(state);
     if (!resume) {
@@ -277,56 +306,146 @@ export function AiPanel({
           setSequence(state);
           continue;
         }
-        try {
-          state = await streamOneFile(state, spec.path);
-        } catch (e) {
-          const message =
-            e instanceof Error && e.name === "AbortError"
+        let autoAttempts = 0;
+        for (;;) {
+          try {
+            state = await streamOneFile(state, spec.path);
+            setAutoResumeLabel(null);
+            break;
+          } catch (e) {
+            const aborted =
+              stopRequestedRef.current ||
+              (e instanceof Error && e.name === "AbortError");
+            const message = aborted
               ? "Stopped. Completed files are kept — resume when ready."
               : e instanceof Error
                 ? e.message
                 : `Could not generate ${spec.path}.`;
-          const partial =
-            e instanceof Error && "partial" in e
-              ? (e as { partial?: SequenceState["partial"] }).partial
-              : null;
-          state = sequenceFailFile(state, spec.path, message, partial);
-          setSequence(state);
-          setError(`${spec.path} failed: ${message}`);
-          return;
+            const partial =
+              e instanceof Error && "partial" in e
+                ? (e as { partial?: SequenceState["partial"] }).partial
+                : null;
+            const decision = autoResumeDecision({
+              path: spec.path,
+              attemptsUsed: autoAttempts,
+              message,
+              partial,
+              aborted,
+              status:
+                e instanceof Error && "status" in e
+                  ? (e as { status?: number }).status
+                  : null,
+              kind:
+                e instanceof Error && "kind" in e
+                  ? (e as { kind?: string | null }).kind
+                  : null,
+            });
+            state = sequenceFailFile(state, spec.path, message, partial);
+            if (decision.action === "auto-resume") {
+              autoAttempts = decision.attempt;
+              // Keep the partial for continuation; don't flash the
+              // failed state / manual Resume while auto-retrying.
+              state = { ...state, failedPath: null, error: null };
+              setSequence(state);
+              setAutoResumeLabel(decision.label);
+              if (await autoResumePause(decision.delayMs)) continue;
+              // Stopped during the pause: surface manual Resume.
+              state = sequenceFailFile(
+                state,
+                spec.path,
+                "Stopped. Completed files are kept — resume when ready.",
+                partial,
+              );
+              setSequence(state);
+              setAutoResumeLabel(null);
+              setError(
+                `${spec.path} stopped. Completed files are kept — resume when ready.`,
+              );
+              return;
+            }
+            setSequence(state);
+            setAutoResumeLabel(null);
+            setError(
+              decision.reason === "exhausted"
+                ? `${spec.path} failed after ${autoAttempts} auto-continue attempts: ${message}`
+                : `${spec.path} failed: ${message}`,
+            );
+            return;
+          }
         }
       }
       if (!isSequenceComplete(state)) return;
-      const response = await fetch("/api/ai/generate-complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
-          model: modelChoice,
-          files: state.completed,
-        }),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | { ok: boolean; error?: string; [key: string]: unknown }
-        | null;
-      if (!data?.ok) {
-        throw new Error(data?.error ?? "Could not save the generated files.");
+      // Whole-sequence save: auto-retry transient failures too.
+      let saveAttempts = 0;
+      for (;;) {
+        const response = await fetch("/api/ai/generate-complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId,
+            model: modelChoice,
+            files: state.completed,
+          }),
+        }).catch(() => null);
+        const data = response
+          ? ((await response.json().catch(() => null)) as
+              | { ok: boolean; error?: string; [key: string]: unknown }
+              | null)
+          : null;
+        if (data?.ok) {
+          setFiles(data.files as ProjectFileSummary[]);
+          const notes = (data.notes as string[] | undefined) ?? [];
+          setNotice(
+            `Website generated file by file — version ${data.versionNumber as number}, ${(data.files as unknown[]).length} files.${notes.length ? ` Notes: ${notes.join(" ")}` : ""}`,
+          );
+          setSequence(null);
+          setAutoResumeLabel(null);
+          router.refresh();
+          return;
+        }
+        const message =
+          data?.error ?? "Could not save the generated files. Please retry.";
+        const decision = autoResumeDecision({
+          path: "saving your website",
+          attemptsUsed: saveAttempts,
+          message,
+          aborted: stopRequestedRef.current,
+          status: response?.status ?? null,
+        });
+        if (decision.action !== "auto-resume") {
+          // All files are complete, so Resume re-runs only the save.
+          setSequence({
+            ...state,
+            failedPath: state.completed.at(-1)?.path ?? null,
+            error: message,
+          });
+          setAutoResumeLabel(null);
+          setError(message);
+          return;
+        }
+        saveAttempts = decision.attempt;
+        setAutoResumeLabel(decision.label);
+        if (!(await autoResumePause(decision.delayMs))) {
+          setSequence({
+            ...state,
+            failedPath: state.completed.at(-1)?.path ?? null,
+            error: "Stopped before saving.",
+          });
+          setAutoResumeLabel(null);
+          setError(
+            "Stopped before saving. Completed files are kept — resume when ready.",
+          );
+          return;
+        }
       }
-      setFiles(data.files as ProjectFileSummary[]);
-      const notes = (data.notes as string[] | undefined) ?? [];
-      setNotice(
-        `Website generated file by file — version ${data.versionNumber as number}, ${(data.files as unknown[]).length} files.${notes.length ? ` Notes: ${notes.join(" ")}` : ""}`,
-      );
-      setSequence(null);
-      router.refresh();
     } catch (e) {
+      setAutoResumeLabel(null);
       setError(e instanceof Error ? e.message : "Generation failed.");
     } finally {
       abortRef.current = null;
       setBusy(null);
     }
   }
-
 
   return (
     <Card className="mt-8 border-accent/40 shadow-[0_24px_60px_-28px_rgb(139_124_255/0.5)]">
@@ -444,9 +563,15 @@ export function AiPanel({
                 {sequence.streamingText || "Waiting for first tokens…"}
               </pre>
             )}
+            {autoResumeLabel && (
+              <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground" role="status">
+                <Loader2 className="size-4 animate-spin text-accent" aria-hidden="true" />
+                {autoResumeLabel}
+              </p>
+            )}
             <div className="mt-3 flex flex-wrap gap-3">
               {busy === "generate" && (
-                <Button type="button" variant="secondary" onClick={() => abortRef.current?.abort()}>
+                <Button type="button" variant="secondary" onClick={stopGeneration}>
                   Stop
                 </Button>
               )}

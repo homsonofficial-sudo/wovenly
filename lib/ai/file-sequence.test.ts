@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   appendContinuation,
+  autoResumeDecision,
+  AUTO_RESUME_DELAY_MS,
+  AUTO_RESUME_MAX_ATTEMPTS,
+  isNonRetryableGenerationError,
   continuationPrompt,
   FILE_SEQUENCE,
   initialSequenceState,
@@ -411,5 +415,95 @@ describe("mediator stored state", () => {
       partial: null,
     });
     expect(state?.failedPath).toBe("package.json");
+  });
+});
+
+describe("auto-resume decision", () => {
+  const truncated = {
+    path: "src/App.tsx",
+    message:
+      "src/App.tsx was truncated (timed out mid-stream) — resume to continue from the partial file.",
+    partial: { path: "src/App.tsx", content: "x".repeat(500), problem: "truncated" },
+  };
+
+  it("auto-continues a truncated file with a partial, labelled by attempt", () => {
+    const decision = autoResumeDecision({ ...truncated, attemptsUsed: 0 });
+    expect(decision).toEqual({
+      action: "auto-resume",
+      attempt: 1,
+      delayMs: AUTO_RESUME_DELAY_MS,
+      label: "Auto-continuing src/App.tsx (attempt 1)…",
+    });
+    expect(
+      autoResumeDecision({ ...truncated, attemptsUsed: 4 }),
+    ).toMatchObject({ action: "auto-resume", attempt: 5 });
+  });
+
+  it("auto-resumes failures without a partial too (regenerate the file)", () => {
+    for (const message of [
+      "NVIDIA Nemotron 3.5 Super (free) couldn't answer after 3 attempts (returned nothing).",
+      "src/App.tsx came back empty.",
+      "The stream for src/App.tsx ended early. Please retry.",
+      "Failed to fetch",
+    ]) {
+      expect(
+        autoResumeDecision({ path: "src/App.tsx", attemptsUsed: 0, message }),
+      ).toMatchObject({ action: "auto-resume", attempt: 1 });
+    }
+  });
+
+  it("surfaces manual Resume only after 10 auto attempts", () => {
+    expect(AUTO_RESUME_MAX_ATTEMPTS).toBe(10);
+    expect(
+      autoResumeDecision({
+        ...truncated,
+        attemptsUsed: AUTO_RESUME_MAX_ATTEMPTS - 1,
+      }),
+    ).toMatchObject({ action: "auto-resume", attempt: 10 });
+    expect(
+      autoResumeDecision({
+        ...truncated,
+        attemptsUsed: AUTO_RESUME_MAX_ATTEMPTS,
+      }),
+    ).toEqual({ action: "manual", reason: "exhausted" });
+  });
+
+  it("never auto-resumes non-retryable errors (not_configured / auth)", () => {
+    const cases = [
+      { message: "whatever", kind: "not_configured" },
+      {
+        message:
+          "NVIDIA Nemotron 3.5 Super (free) isn't configured on the server yet — the NVIDIA API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.",
+      },
+      { message: "Please sign in again to continue.", status: 401 },
+      { message: "Project not found.", status: 404 },
+      { message: "Invalid request body.", status: 400 },
+      { message: "Forbidden", status: 403 },
+    ];
+    for (const c of cases) {
+      expect(isNonRetryableGenerationError(c)).toBe(true);
+      expect(
+        autoResumeDecision({ path: "src/App.tsx", attemptsUsed: 0, ...c }),
+      ).toEqual({ action: "manual", reason: "non-retryable" });
+    }
+  });
+
+  it("Stop (aborted) cancels the auto loop immediately", () => {
+    expect(
+      autoResumeDecision({ ...truncated, attemptsUsed: 0, aborted: true }),
+    ).toEqual({ action: "manual", reason: "aborted" });
+  });
+
+  it("transient HTTP failures stay retryable", () => {
+    for (const status of [429, 500, 502, 503]) {
+      expect(
+        autoResumeDecision({
+          path: "src/App.tsx",
+          attemptsUsed: 0,
+          message: "busy",
+          status,
+        }),
+      ).toMatchObject({ action: "auto-resume" });
+    }
   });
 });

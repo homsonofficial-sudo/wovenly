@@ -263,6 +263,7 @@ export async function POST(request: Request) {
               type: "error",
               error: `${specificFileError(spec.path, problem ?? "truncated")} — resume to continue from the partial file.`,
               partial: { path: spec.path, content: partial, problem },
+              kind: error instanceof AiError ? error.kind : undefined,
             });
             return;
           }
@@ -289,6 +290,7 @@ export async function POST(request: Request) {
             type: "error",
             error: `${specificFileError(spec.path, problem)} — resume to continue from the partial file.`,
             partial: { path: spec.path, content: partial, problem },
+            kind: error instanceof AiError ? error.kind : undefined,
           });
         } else if (
           error instanceof AiError &&
@@ -298,6 +300,7 @@ export async function POST(request: Request) {
           send({
             type: "error",
             error: `${specificFileError(spec.path, lastProblem)}. Pick Auto or another model, or try again.`,
+            kind: error.kind,
           });
         } else {
           send({
@@ -306,6 +309,7 @@ export async function POST(request: Request) {
               error instanceof AiError
                 ? error.message
                 : "Generation failed. Please try again.",
+            kind: error instanceof AiError ? error.kind : undefined,
           });
         }
       } finally {

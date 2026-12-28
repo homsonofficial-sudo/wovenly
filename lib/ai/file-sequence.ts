@@ -233,7 +233,13 @@ export type GenerateFileEvent =
       model: string;
       fallbackNotice: string | null;
     }
-  | { type: "error"; error: string; partial?: PartialFile };
+  | {
+      type: "error";
+      error: string;
+      partial?: PartialFile;
+      /** Server error kind (e.g. "not_configured") for auto-resume. */
+      kind?: string;
+    };
 
 /** Parse complete SSE `data:` lines from a buffer; returns the rest. */
 export function parseSseBuffer(buffer: string): {
@@ -395,5 +401,95 @@ export function sequenceStateFromStored(input: {
     error: partial
       ? `${partial.path} was cut off — resume to continue from the stored partial.`
       : "Generation was interrupted — completed files were kept. Resume to continue.",
+  };
+}
+
+/* ---------------- auto-resume loop (pure) ---------------- */
+
+/**
+ * Permanent fix for slow-model truncation: instead of making the
+ * user click Resume after every cut-off file, the client
+ * automatically continues the partial (or regenerates the file)
+ * up to this many times per file. Manual Resume only surfaces
+ * once auto attempts are exhausted or the error cannot succeed
+ * on retry (missing API key, signed out, bad request).
+ */
+export const AUTO_RESUME_MAX_ATTEMPTS = 10;
+export const AUTO_RESUME_DELAY_MS = 2_000;
+
+export interface AutoResumeInput {
+  /** File that failed (used in the UI label). */
+  path: string;
+  /** Auto-resume attempts already used for this file. */
+  attemptsUsed: number;
+  /** Failure message shown to the user. */
+  message: string;
+  /** Truncated partial kept for continuation, if any. */
+  partial?: PartialFile | null;
+  /** User pressed Stop (or the fetch aborted). */
+  aborted?: boolean;
+  /** HTTP status when the request itself failed, if known. */
+  status?: number | null;
+  /** Server error kind (e.g. "not_configured"), if known. */
+  kind?: string | null;
+}
+
+export type AutoResumeDecision =
+  | {
+      action: "auto-resume";
+      /** 1-based number of the upcoming auto attempt. */
+      attempt: number;
+      delayMs: number;
+      label: string;
+    }
+  | {
+      action: "manual";
+      reason: "aborted" | "non-retryable" | "exhausted";
+    };
+
+const NON_RETRYABLE_MESSAGE =
+  /isn't configured|not configured|api key is missing|no gemini or nvidia api key|please sign in|unauthorized|forbidden|project not found|generate and approve a plan|invalid request|not ai-generated/i;
+
+/** True when retrying the same request cannot succeed as-is. */
+export function isNonRetryableGenerationError(input: {
+  message: string;
+  status?: number | null;
+  kind?: string | null;
+}): boolean {
+  if (input.kind === "not_configured") return true;
+  if (
+    input.status === 400 ||
+    input.status === 401 ||
+    input.status === 403 ||
+    input.status === 404
+  ) {
+    return true;
+  }
+  return NON_RETRYABLE_MESSAGE.test(input.message);
+}
+
+/**
+ * Decide whether a failed file auto-continues or surfaces the
+ * manual Resume button. Truncation, timeouts, empty/unusable
+ * output, quota/overload and network drops all auto-resume —
+ * with a partial the next attempt continues exactly from the
+ * cut-off point; without one it regenerates the file.
+ */
+export function autoResumeDecision(
+  input: AutoResumeInput,
+): AutoResumeDecision {
+  if (input.aborted) return { action: "manual", reason: "aborted" };
+  if (isNonRetryableGenerationError(input)) {
+    return { action: "manual", reason: "non-retryable" };
+  }
+  if (input.attemptsUsed >= AUTO_RESUME_MAX_ATTEMPTS) {
+    return { action: "manual", reason: "exhausted" };
+  }
+  const attempt = input.attemptsUsed + 1;
+  return {
+    action: "auto-resume",
+    attempt,
+    delayMs: AUTO_RESUME_DELAY_MS,
+    label: `Auto-continuing ${input.path} (attempt ${attempt})…`,
   };
 }
