@@ -16,8 +16,12 @@ import {
  * gemini-3.5-flash-lite, ~500 req/day) -> OpenRouter free models
  * (OPENROUTER_MODEL, default openrouter/free, ~50 req/day) when
  * OPENROUTER_API_KEY is set. Quota/overload/timeout advances the chain.
- * Invalid JSON/schema output gets one repair retry per provider with
- * the validation error fed back, then the failure is surfaced honestly.
+ * Invalid output gets one repair retry per provider with the
+ * validation error fed back, then the failure is surfaced honestly.
+ * Planning uses JSON (generateJson); website generation uses plain
+ * text in a delimiter file format (generateText + lib/ai/parse-files)
+ * because multi-file code inside one JSON string breaks on escaping
+ * and truncation, especially on fallback models.
  */
 
 export type AiErrorKind =
@@ -48,6 +52,8 @@ export interface GeminiCallResult {
   usage: AiUsage;
 }
 
+export type AiFormat = "json" | "text";
+
 /** Minimal client surface so tests can inject a mock. */
 export interface GeminiClient {
   generate(params: {
@@ -55,6 +61,8 @@ export interface GeminiClient {
     systemInstruction: string;
     prompt: string;
     maxOutputTokens: number;
+    /** "json" forces JSON output mode; "text" leaves output plain. */
+    format: AiFormat;
     signal: AbortSignal;
   }): Promise<GeminiCallResult>;
 }
@@ -75,13 +83,24 @@ export function isAiConfigured(
 export function createGeminiClient(apiKey: string): GeminiClient {
   const ai = new GoogleGenAI({ apiKey });
   return {
-    async generate({ model, systemInstruction, prompt, maxOutputTokens, signal }) {
+    async generate({
+      model,
+      systemInstruction,
+      prompt,
+      maxOutputTokens,
+      format,
+      signal,
+    }) {
       const response = await ai.models.generateContent({
         model,
         contents: prompt,
         config: {
           systemInstruction,
-          responseMimeType: "application/json",
+          // Only force JSON mode for planning; generation is plain
+          // text in a delimiter file format (no JSON escaping).
+          ...(format === "json"
+            ? { responseMimeType: "application/json" }
+            : {}),
           temperature: 0.7,
           maxOutputTokens,
           abortSignal: signal,
@@ -131,6 +150,15 @@ export function isTimeoutError(error: unknown): boolean {
   return name === "AbortError" || name === "TimeoutError";
 }
 
+/** Strip anything key-shaped before logging or surfacing text. */
+export function sanitizeForLog(text: string): string {
+  return text
+    .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
+    .replace(/key=[^&\s]+/gi, "key=[key]");
+}
+
 /** Map an unknown SDK error to a safe, honest AiError (never leaks the key). */
 export function mapGeminiError(error: unknown, model: string): AiError {
   if (error instanceof AiError) return error;
@@ -153,12 +181,7 @@ export function mapGeminiError(error: unknown, model: string): AiError {
   // diagnosable from the UI instead of a generic failure.
   const raw =
     error instanceof Error ? error.message : String(error ?? "unknown error");
-  const detail = raw
-    .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
-    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
-    .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
-    .replace(/key=[^&\s]+/gi, "key=[key]")
-    .slice(0, 300);
+  const detail = sanitizeForLog(raw).slice(0, 300);
   console.error(`[wovenly-ai] upstream error model=${model}: ${detail}`);
   return new AiError(
     "upstream",
@@ -210,10 +233,9 @@ async function callWithTimeout(
   }
 }
 
-export interface GenerateJsonOptions<T> {
+export interface GenerateOptions {
   systemInstruction: string;
   prompt: string;
-  schema: z.ZodType<T>;
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
@@ -223,7 +245,29 @@ export interface GenerateJsonOptions<T> {
   timeoutMs?: number;
 }
 
+export interface GenerateJsonOptions<T> extends GenerateOptions {
+  schema: z.ZodType<T>;
+}
+
+export type ValidationResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; problem: string };
+
+export interface GenerateTextOptions<T> extends GenerateOptions {
+  /** Parse + validate raw model text; problem feeds the repair retry. */
+  validate: (text: string) => ValidationResult<T>;
+  /** Format reminder appended to the repair retry prompt. */
+  repairHint?: string;
+}
+
 export type AiProvider = "gemini" | "openrouter";
+
+export interface GenerateResult<T> {
+  data: T;
+  usage: AiUsage;
+  usedFallback: boolean;
+  provider: AiProvider;
+}
 
 interface ChainStep {
   provider: AiProvider;
@@ -262,23 +306,22 @@ function finalChainError(
 }
 
 /**
- * Generate + validate structured JSON.
+ * Shared provider chain for JSON (planning) and text (generation).
  * - No provider key configured -> AiError not_configured (no network call).
  * - Chain: Gemini primary -> Gemini fallback -> OpenRouter free (if key
  *   set; skipped silently otherwise). Quota/503-overload/timeout on one
  *   step advances to the next.
- * - Invalid JSON/schema -> one repair retry on the same provider feeding
- *   the validation error back; still invalid -> advance to next provider
+ * - Invalid output -> one repair retry on the same provider feeding the
+ *   validation problem back; still invalid -> advance to next provider
  *   with the original prompt. At most MAX_CALLS model calls total.
  */
-export async function generateJson<T>(
-  options: GenerateJsonOptions<T>,
-): Promise<{
-  data: T;
-  usage: AiUsage;
-  usedFallback: boolean;
-  provider: AiProvider;
-}> {
+async function runAiChain<T>(
+  options: GenerateOptions & {
+    format: AiFormat;
+    validate: (text: string) => ValidationResult<T>;
+    repairSuffix: (problem: string) => string;
+  },
+): Promise<GenerateResult<T>> {
   const env = options.env ?? process.env;
   const geminiKey = env.GEMINI_API_KEY?.trim() ?? "";
   const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
@@ -322,6 +365,8 @@ export async function generateJson<T>(
   let stepIndex = 0;
   let repairedOnStep = false;
   let prompt = options.prompt;
+  let lastInvalidText = "";
+  let lastProblem = "";
 
   for (let call = 0; call < MAX_CALLS; call++) {
     const step = steps[stepIndex];
@@ -347,6 +392,7 @@ export async function generateJson<T>(
           systemInstruction: options.systemInstruction,
           prompt,
           maxOutputTokens: options.maxOutputTokens,
+          format: options.format,
           signal: new AbortController().signal,
         },
         timeoutMs,
@@ -362,15 +408,8 @@ export async function generateJson<T>(
       throw finalChainError(errors, step.model, stepIndex + 1);
     }
 
-    let parsed: unknown;
-    try {
-      parsed = extractJson(result.text);
-    } catch {
-      parsed = undefined;
-    }
-    const validated =
-      parsed === undefined ? null : options.schema.safeParse(parsed);
-    if (validated?.success) {
+    const validated = options.validate(result.text);
+    if (validated.ok) {
       return {
         data: validated.data,
         usage: result.usage,
@@ -378,20 +417,12 @@ export async function generateJson<T>(
         provider: step.provider,
       };
     }
-
-    const problem =
-      parsed === undefined
-        ? "the response was not valid JSON"
-        : validated && !validated.success
-          ? validated.error.issues
-              .slice(0, 5)
-              .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
-              .join("; ")
-          : "the response did not match the required schema";
+    lastInvalidText = result.text;
+    lastProblem = validated.problem;
 
     if (!repairedOnStep && call < MAX_CALLS - 1) {
       repairedOnStep = true;
-      prompt = `${options.prompt}\n\nYour previous response was rejected because ${problem}. Respond again with ONLY the corrected JSON object, exactly matching the required shape.`;
+      prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
       continue;
     }
     if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
@@ -400,9 +431,18 @@ export async function generateJson<T>(
       prompt = options.prompt;
       continue;
     }
+    // Diagnostics (server logs only): a short sanitized head/tail of
+    // the unusable output so format failures are debuggable without
+    // storing or surfacing the full generated content.
+    console.error(
+      `[wovenly-ai] invalid_output model=${step.model} problem=${lastProblem} ` +
+        `length=${lastInvalidText.length} ` +
+        `head=${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 200)))} ` +
+        `tail=${JSON.stringify(sanitizeForLog(lastInvalidText.slice(-200)))}`,
+    );
     throw new AiError(
       "invalid_output",
-      `The AI returned output Wovenly couldn't use (${problem}). Nothing was saved — please try again.`,
+      `The AI returned output Wovenly couldn't use (${lastProblem}). Nothing was saved — please try again.`,
       step.model,
     );
   }
@@ -412,4 +452,50 @@ export async function generateJson<T>(
     "The AI returned unusable output.",
     steps[stepIndex].model,
   );
+}
+
+/** Generate + validate structured JSON (planning). Forces JSON mode. */
+export async function generateJson<T>(
+  options: GenerateJsonOptions<T>,
+): Promise<GenerateResult<T>> {
+  return runAiChain({
+    ...options,
+    format: "json",
+    validate: (text) => {
+      let parsed: unknown;
+      try {
+        parsed = extractJson(text);
+      } catch {
+        return { ok: false, problem: "the response was not valid JSON" };
+      }
+      const validated = options.schema.safeParse(parsed);
+      if (validated.success) return { ok: true, data: validated.data };
+      return {
+        ok: false,
+        problem: validated.error.issues
+          .slice(0, 5)
+          .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+          .join("; "),
+      };
+    },
+    repairSuffix: () =>
+      "Respond again with ONLY the corrected JSON object, exactly matching the required shape.",
+  });
+}
+
+/**
+ * Generate plain text and validate it with the caller's parser
+ * (website generation: delimiter file format, no JSON mode anywhere
+ * in the chain).
+ */
+export async function generateText<T>(
+  options: GenerateTextOptions<T>,
+): Promise<GenerateResult<T>> {
+  return runAiChain({
+    ...options,
+    format: "text",
+    repairSuffix: () =>
+      options.repairHint ??
+      "Respond again in exactly the required format, with no extra commentary.",
+  });
 }

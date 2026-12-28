@@ -105,7 +105,7 @@ For recruiters reading the code:
 | Language | TypeScript, strict mode |
 | UI | Tailwind CSS + shadcn/ui, Geist/Inter + JetBrains Mono |
 | Auth & database | Supabase Auth, Postgres, Storage — Row Level Security on every table |
-| AI (Milestone 3+) | Google Gemini API + OpenRouter free-model fallback, server-side only; structured JSON output validated with Zod before anything is persisted |
+| AI (Milestone 3+) | Google Gemini API + OpenRouter free-model fallback, server-side only; plan as structured JSON, generated files in a delimiter text format, both validated with Zod before anything is persisted |
 | Code editing (Milestone 4+) | Monaco Editor |
 | Preview (Milestone 4+) | Sandpack — generated code runs only inside its isolated iframe, never in the app context or on the server |
 | Tests | Vitest (unit), Playwright (end-to-end journeys) |

@@ -1,11 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import {
-  generatedFilesSchema,
-  languageForPath,
-  sanitizePackageJson,
-} from "@/lib/ai/files";
-import { generateJson, AiError } from "@/lib/ai/gemini";
+import { languageForPath, sanitizePackageJson } from "@/lib/ai/files";
+import { generateText, AiError } from "@/lib/ai/gemini";
+import { validateGeneratedFiles } from "@/lib/ai/parse-files";
 import { GENERATE_SYSTEM_PROMPT, generateUserPrompt } from "@/lib/ai/prompts";
 import {
   aiErrorResponse,
@@ -53,7 +50,9 @@ export async function POST(request: Request) {
 
   await setStatus("generating");
   try {
-    const { data, usage, usedFallback } = await generateJson({
+    // Delimiter file format, not JSON: multi-file code inside one
+    // JSON string breaks on escaping/truncation (see parse-files.ts).
+    const { data, usage, usedFallback } = await generateText({
       systemInstruction: GENERATE_SYSTEM_PROMPT,
       prompt: generateUserPrompt({
         name: ctx.project.name,
@@ -61,7 +60,9 @@ export async function POST(request: Request) {
         prompt: prompt.slice(0, 4000),
         plan,
       }),
-      schema: generatedFilesSchema,
+      validate: validateGeneratedFiles,
+      repairHint:
+        "Respond again with ONLY the SUMMARY line, then each file as ===FILE: path=== followed by its raw content, ending with ===END===. No JSON, no markdown fences, no commentary.",
       maxOutputTokens: 32768,
     });
 

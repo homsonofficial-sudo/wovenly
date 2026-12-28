@@ -372,6 +372,7 @@ describe("createOpenRouterClient", () => {
       systemInstruction: "sys",
       prompt: "hello",
       maxOutputTokens: 50,
+      format: "json",
       signal: new AbortController().signal,
     });
     expect(result.text).toBe('{"ok":true}');
@@ -408,6 +409,7 @@ describe("createOpenRouterClient", () => {
         systemInstruction: "s",
         prompt: "p",
         maxOutputTokens: 10,
+        format: "json",
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ status: 429, message: "rate limited" });

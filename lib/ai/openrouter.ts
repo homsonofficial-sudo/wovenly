@@ -45,7 +45,7 @@ export function createOpenRouterClient(
   fetchFn: FetchFn = fetch,
 ): GeminiClient {
   return {
-    async generate({ model, systemInstruction, prompt, maxOutputTokens, signal }) {
+    async generate({ model, systemInstruction, prompt, maxOutputTokens, format, signal }) {
       const response = await fetchFn(
         "https://openrouter.ai/api/v1/chat/completions",
         {
@@ -65,9 +65,12 @@ export function createOpenRouterClient(
             ],
             max_tokens: maxOutputTokens,
             temperature: 0.7,
-            // Ask for JSON; models that ignore/reject it still work via
-            // the chain's fenced/plain JSON extraction.
-            response_format: { type: "json_object" },
+            // JSON mode only for planning. Website generation is plain
+            // text in a delimiter file format — forcing json_object
+            // there is exactly what broke multi-file code output.
+            ...(format === "json"
+              ? { response_format: { type: "json_object" } }
+              : {}),
           }),
           signal,
         },
