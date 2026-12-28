@@ -1,0 +1,43 @@
+/**
+ * Supabase public configuration. The anon/publishable key is safe in the
+ * browser because every private table is protected by Row Level Security.
+ * The service-role key is never read by app code.
+ *
+ * Returns null until a Supabase project is connected, so the app renders
+ * (with a clear "not connected yet" notice) before integration instead
+ * of crashing or faking data.
+ */
+export function getSupabaseEnv(
+  source: Record<string, string | undefined> = process.env,
+): { url: string; anonKey: string } | null {
+  const url = source.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const anonKey = source.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  if (!url || !anonKey || url.includes("YOUR-PROJECT")) return null;
+  if (!/^https?:\/\//.test(url)) return null;
+  return { url, anonKey };
+}
+
+export function isSupabaseConfigured(
+  source: Record<string, string | undefined> = process.env,
+): boolean {
+  return getSupabaseEnv(source) !== null;
+}
+
+export function requireSupabaseEnv(): { url: string; anonKey: string } {
+  const env = getSupabaseEnv();
+  if (!env) {
+    throw new Error(
+      "Supabase is not configured. Copy .env.example to .env.local and add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (see docs/01-supabase-setup.md).",
+    );
+  }
+  return env;
+}
+
+export function siteUrl(
+  source: Record<string, string | undefined> = process.env,
+): string {
+  return (source.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(
+    /\/+$/,
+    "",
+  );
+}

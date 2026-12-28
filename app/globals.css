@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+:root {
+  --background: #090b10;
+  --panel: #11151d;
+  --elevated: #1b2230;
+  --foreground: #f4f5f7;
+  --muted-foreground: #a0a8b7;
+  --accent: #8b7cff;
+  --accent-foreground: #12101f;
+  --mint: #42d6b0;
+  --border: #252c39;
+  --ring: #8b7cff;
+  --danger: #f87171;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-panel: var(--panel);
+  --color-elevated: var(--elevated);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-mint: var(--mint);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-jetbrains-mono);
+  --radius-card: 12px;
+  --radius-control: 10px;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+::selection {
+  background: rgb(139 124 255 / 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}

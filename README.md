@@ -1,0 +1,106 @@
+# Wovenly — Weave words into websites
+
+Wovenly is an AI website builder: describe a website in plain words, get a
+structured plan, generate real React/TypeScript files, preview them live in
+an isolated runtime, refine with AI or by editing code, restore earlier
+versions, and export the complete project as a ZIP.
+
+It is a portfolio project built phase by phase to a production standard:
+no fake features, no feature shown as working before it actually works.
+The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
+
+## Status: Milestone 1 — foundation, auth, dashboard
+
+**What works now** (once Supabase is connected, see below):
+
+- Landing page with the Wovenly design system (dark violet/mint).
+- Email + password registration, email verification, login, password reset.
+- Google sign-in through Supabase Auth.
+- Protected dashboard shell — signed-out visitors are redirected to login.
+- Database schema with Row Level Security on all 9 tables
+  (`supabase/migrations/0001_init.sql`): profiles, projects, project files,
+  versions, AI conversations/messages, assets, usage records, sharing.
+
+**What's next:**
+
+- **Milestone 2** — project creation and management (create, rename,
+  duplicate, delete), persistence, RLS verified with a second account.
+- **Milestone 3** — Gemini planning + generation: a prompt produces
+  validated React files.
+- Later milestones: three-panel workspace (file explorer, Monaco editor,
+  Sandpack preview), AI editing with a repair loop, version
+  compare/restore, ZIP export, production hardening.
+
+Project creation is Milestone 2 and AI generation is Milestone 3 — the
+dashboard intentionally does not pretend otherwise.
+
+## Run locally
+
+Requirements: Node.js 20+ and npm. Everything runs on free tiers; no
+payment method is needed anywhere in this project.
+
+```bash
+npm install
+cp .env.example .env.local   # then fill in the Supabase values (see below)
+npm run dev                  # http://localhost:3000
+```
+
+Other commands:
+
+```bash
+npm run lint        # ESLint
+npm run typecheck   # TypeScript strict check
+npm test            # Vitest unit tests
+npm run build       # production build
+```
+
+`.env.local` is never committed. The Gemini variables in `.env.example`
+stay empty until Milestone 3.
+
+## Supabase setup (next step)
+
+Auth and the dashboard need a Supabase project before sign-in works:
+
+1. Create a **new free** Supabase project named `wovenly` (separate from
+   any other project).
+2. Run `supabase/migrations/0001_init.sql` once in the SQL editor.
+3. Set the Site URL and redirect URLs under Authentication → URL
+   Configuration.
+4. Copy the Project URL and anon/publishable key into `.env.local` as
+   `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+5. Enable the Google provider.
+
+Full click-by-click instructions, including the Google OAuth callback,
+cross-device email links, and optional branded email via Brevo:
+[`docs/01-supabase-setup.md`](docs/01-supabase-setup.md).
+
+## Tech stack
+
+For recruiters reading the code:
+
+| Layer | Choice |
+| --- | --- |
+| Framework | Next.js (App Router) + React |
+| Language | TypeScript, strict mode |
+| UI | Tailwind CSS + shadcn/ui, Geist/Inter + JetBrains Mono |
+| Auth & database | Supabase Auth, Postgres, Storage — Row Level Security on every table |
+| AI (Milestone 3+) | Google Gemini API, server-side only; structured JSON output validated with Zod before anything is persisted |
+| Code editing (Milestone 4+) | Monaco Editor |
+| Preview (Milestone 4+) | Sandpack — generated code runs only inside its isolated iframe, never in the app context or on the server |
+| Tests | Vitest (unit), Playwright (end-to-end journeys) |
+| Hosting | Vercel (Hobby, free tier) |
+
+Design decisions worth noting:
+
+- **Generated code is untrusted.** It only ever runs in Sandpack's isolated
+  bundler, dependencies are allowlisted, and file operations are checked
+  for path traversal before they touch the database.
+- **Snapshots, not diffs, for versions.** Each generation/edit stores a
+  full file snapshot, so restore is a copy-back and the only working copy
+  is never overwritten.
+- **RLS is the security boundary.** Owners have full access to their
+  projects; shared viewers are read-only; shared editors can edit files
+  and chat but cannot delete the project or manage sharing.
+- **Free-tier route throughout** — Gemini free tier, Supabase free tier,
+  Vercel Hobby. Real quota and error states are shown honestly instead of
+  faked success.
