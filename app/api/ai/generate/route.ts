@@ -1,0 +1,153 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  generatedFilesSchema,
+  languageForPath,
+  sanitizePackageJson,
+} from "@/lib/ai/files";
+import { generateJson, AiError } from "@/lib/ai/gemini";
+import { GENERATE_SYSTEM_PROMPT, generateUserPrompt } from "@/lib/ai/prompts";
+import {
+  aiErrorResponse,
+  aiFailureResponse,
+  recordConversation,
+  recordUsage,
+  requireAiContext,
+} from "@/lib/ai/service";
+import { parseStoredPlan } from "@/lib/validations/plan";
+
+export const maxDuration = 60;
+
+const bodySchema = z.object({ projectId: z.string() });
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return aiErrorResponse(400, "Invalid request body.");
+  }
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) return aiErrorResponse(400, "Invalid request body.");
+
+  const result = await requireAiContext(parsed.data.projectId);
+  if (!result.ok) return result.response;
+  const { ctx } = result;
+
+  const plan = parseStoredPlan(ctx.project.plan);
+  if (!plan) {
+    return aiErrorResponse(
+      400,
+      "Generate and approve a plan first, then generate the website.",
+    );
+  }
+  const prompt = ctx.project.prompt?.trim() ?? "";
+
+  const setStatus = async (status: "generating" | "ready" | "error") => {
+    await ctx.supabase
+      .from("projects")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", ctx.project.id)
+      .eq("owner_id", ctx.userId);
+  };
+
+  await setStatus("generating");
+  try {
+    const { data, usage, usedFallback } = await generateJson({
+      systemInstruction: GENERATE_SYSTEM_PROMPT,
+      prompt: generateUserPrompt({
+        name: ctx.project.name,
+        description: ctx.project.description,
+        prompt: prompt.slice(0, 4000),
+        plan,
+      }),
+      schema: generatedFilesSchema,
+      maxOutputTokens: 32768,
+      credentials: ctx.credentials,
+    });
+
+    const { files, notes } = sanitizePackageJson(data.files);
+
+    // Replace the file set: delete then insert. If the insert fails the
+    // project is marked error and the failure is surfaced honestly.
+    const { error: deleteError } = await ctx.supabase
+      .from("project_files")
+      .delete()
+      .eq("project_id", ctx.project.id);
+    if (deleteError) throw new Error(deleteError.message);
+
+    const now = new Date().toISOString();
+    const { error: insertError } = await ctx.supabase
+      .from("project_files")
+      .insert(
+        files.map((file) => ({
+          project_id: ctx.project.id,
+          path: file.path,
+          content: file.content,
+          language: languageForPath(file.path),
+          updated_at: now,
+        })),
+      );
+    if (insertError) throw new Error(insertError.message);
+
+    // Version snapshot (full copy), version_number increments.
+    const { data: latest } = await ctx.supabase
+      .from("project_versions")
+      .select("version_number")
+      .eq("project_id", ctx.project.id)
+      .order("version_number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const versionNumber = (latest?.version_number ?? 0) + 1;
+    const { error: versionError } = await ctx.supabase
+      .from("project_versions")
+      .insert({
+        project_id: ctx.project.id,
+        version_number: versionNumber,
+        summary: data.summary,
+        snapshot: files,
+        modified_paths: files.map((f) => f.path),
+        created_by: ctx.userId,
+      });
+    if (versionError) {
+      notes.push(
+        `Files were saved but the version snapshot failed: ${versionError.message}`,
+      );
+    }
+
+    await setStatus("ready");
+    await recordUsage(ctx, "generate", usage, true);
+    await recordConversation(
+      ctx,
+      `Generate the website from the approved plan for "${plan.siteName}".`,
+      `${data.summary} (version ${versionNumber}, ${files.length} files)`,
+      files.map((f) => ({ type: "CREATE_FILE", path: f.path })),
+    );
+
+    return NextResponse.json({
+      ok: true,
+      summary: data.summary,
+      versionNumber,
+      usedFallback,
+      notes,
+      files: files.map((f) => ({ path: f.path, size: f.content.length })),
+    });
+  } catch (error) {
+    await setStatus("error");
+    await recordUsage(
+      ctx,
+      "generate",
+      error instanceof AiError && error.model
+        ? { model: error.model, inputTokens: null, outputTokens: null }
+        : null,
+      false,
+    );
+    if (error instanceof AiError) return aiFailureResponse(error);
+    return aiErrorResponse(
+      500,
+      `Generation failed while saving files: ${
+        error instanceof Error ? error.message : "unknown error"
+      }`,
+    );
+  }
+}

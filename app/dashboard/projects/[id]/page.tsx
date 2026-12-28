@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Sparkles } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { DashboardShell } from "@/components/dashboard/shell";
+import { AiPanel } from "@/components/projects/ai-panel";
+import { isAiConfigured } from "@/lib/ai/gemini";
+import { parseStoredPlan } from "@/lib/validations/plan";
 import {
   DeleteProjectButton,
   DuplicateProjectButton,
@@ -41,12 +44,28 @@ export default async function ProjectPage({
   // from a nonexistent one (no existence leak).
   const { data } = await supabase
     .from("projects")
-    .select("id, name, description, prompt, status, created_at, updated_at")
+    .select("id, name, description, prompt, plan, status, created_at, updated_at")
     .eq("id", id)
     .eq("owner_id", user.id)
     .maybeSingle();
   if (!data) notFound();
   const project = data as ProjectListItem;
+  const plan = parseStoredPlan((data as { plan?: unknown }).plan);
+  const { data: fileRows } = await supabase
+    .from("project_files")
+    .select("path, content")
+    .eq("project_id", id)
+    .order("path", { ascending: true });
+  const { data: byokRow } = await supabase
+    .from("user_ai_keys")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("provider", "gemini")
+    .maybeSingle();
+  const files = (fileRows ?? []).map((row) => ({
+    path: row.path as string,
+    size: (row.content as string).length,
+  }));
 
   return (
     <DashboardShell label={label} email={user.email}>
@@ -77,34 +96,22 @@ export default async function ProjectPage({
         </div>
       </div>
 
-      <Card className="mt-8 border-accent/40">
-        <CardContent className="pt-6">
-          <p className="flex items-center gap-2 font-medium">
-            <Sparkles className="size-4 text-accent" aria-hidden="true" />
-            Workspace coming next
-          </p>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Your brief below is saved to this project. AI generation arrives
-            in <strong className="text-foreground">Milestone 3</strong> and
-            the editing workspace (files, live preview, chat edits) in{" "}
-            <strong className="text-foreground">Milestone 4</strong>. Until
-            then, this page is where you refine the brief — nothing here
-            pretends to generate yet.
-          </p>
-          {project.prompt ? (
-            <blockquote className="mt-4 rounded-[10px] border border-border bg-elevated px-4 py-3 leading-relaxed">
-              “{project.prompt}”
-            </blockquote>
-          ) : (
-            <p className="mt-4 text-sm text-muted-foreground">
-              No brief yet — add one below so Milestone 3 has something to
-              weave.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+      {project.prompt ? (
+        <blockquote className="mt-6 rounded-[10px] border border-border bg-elevated px-4 py-3 leading-relaxed">
+          “{project.prompt}”
+        </blockquote>
+      ) : null}
 
-      <Card className="mt-6">
+      <AiPanel
+        projectId={project.id}
+        hasPrompt={Boolean(project.prompt?.trim())}
+        initialPlan={plan}
+        initialFiles={files}
+        status={project.status}
+        aiConfigured={isAiConfigured() || Boolean(byokRow)}
+      />
+
+      <Card className="mt-6" id="project-details">
         <CardContent className="pt-6">
           <h2 className="mb-5 text-lg font-semibold">Project details</h2>
           <ProjectForm

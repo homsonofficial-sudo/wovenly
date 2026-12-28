@@ -9,7 +9,7 @@ It is a portfolio project built phase by phase to a production standard:
 no fake features, no feature shown as working before it actually works.
 The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
 
-## Status: Milestone 2 — project creation and management
+## Status: Milestone 3 — Gemini planning and generation
 
 Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
 
@@ -27,20 +27,31 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
 - Database schema with Row Level Security on all 9 tables
   (`supabase/migrations/0001_init.sql`): profiles, projects, project files,
   versions, AI conversations/messages, assets, usage records, sharing.
+- **AI planning + generation** (Milestone 3): from a project brief,
+  Gemini produces a structured plan (sections, palette, typography,
+  features) you approve, then generates real React/TypeScript/CSS files
+  — validated with Zod (path allowlist, size caps, dependency allowlist:
+  react, react-dom, lucide-react), saved to `project_files` with a
+  version snapshot, conversation log and usage record. Free-tier aware:
+  primary model with automatic fallback on quota, honest quota/error
+  states, per-user daily cap. Setup: [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md).
+  **BYOK**: users can save their own Gemini key in Settings (verified,
+  AES-256-GCM encrypted at rest, decrypted only server-side) to generate
+  on their own quota/models; otherwise the shared platform quota applies.
 - Cross-user RLS verification script + guide:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
   (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
 
 **What's next:**
 
-- **Milestone 3** — Gemini planning + generation: a prompt produces
-  validated React files.
+- **Milestone 4** — three-panel workspace: file explorer, Monaco
+  editor, Sandpack live preview.
 - Later milestones: three-panel workspace (file explorer, Monaco editor,
   Sandpack preview), AI editing with a repair loop, version
   compare/restore, ZIP export, production hardening.
 
-AI generation is Milestone 3 and the editing workspace is Milestone 4 —
-the project page says so plainly instead of faking an editor.
+The editing workspace (live preview + code editor) is Milestone 4 —
+the project page says so plainly instead of faking a preview.
 
 ## Run locally
 
@@ -62,8 +73,8 @@ npm test            # Vitest unit tests
 npm run build       # production build
 ```
 
-`.env.local` is never committed. The Gemini variables in `.env.example`
-stay empty until Milestone 3.
+`.env.local` is never committed. Gemini variables are server-side only
+(see `docs/03-gemini-setup.md`).
 
 ## Supabase setup (next step)
 

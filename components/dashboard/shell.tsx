@@ -38,13 +38,15 @@ export function DashboardShell({
           <span className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground">
             <BarChart3 className="size-4" aria-hidden="true" />
             Usage
-            <span className="ml-auto font-mono text-[11px]">M3</span>
+            <span className="ml-auto font-mono text-[11px]">soon</span>
           </span>
-          <span className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground">
+          <Link
+            href="/dashboard/settings"
+            className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground hover:bg-elevated hover:text-foreground"
+          >
             <Settings className="size-4" aria-hidden="true" />
             Settings
-            <span className="ml-auto font-mono text-[11px]">later</span>
-          </span>
+          </Link>
         </nav>
         <div className="border-t border-border p-4">
           <div className="flex items-center gap-3">
@@ -78,6 +80,13 @@ export function DashboardShell({
           <p className="hidden font-mono text-xs text-muted-foreground md:block">
             dashboard
           </p>
+          <Link
+            href="/dashboard/settings"
+            className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground md:hidden"
+          >
+            <Settings className="size-4" aria-hidden="true" />
+            Settings
+          </Link>
           <form action={logoutAction} className="md:hidden">
             <Button type="submit" variant="secondary" size="sm">
               <LogOut aria-hidden="true" />
