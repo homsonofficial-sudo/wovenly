@@ -15,7 +15,11 @@ import {
   timeoutProfile,
   type GeminiClient,
 } from "./gemini";
-import { createOpenRouterClient, openRouterModel } from "./openrouter";
+import {
+  createOpenRouterClient,
+  openRouterModel,
+  openRouterModels,
+} from "./openrouter";
 
 const validPlan = {
   siteName: "Lens & Light",
@@ -263,13 +267,14 @@ describe("OpenRouter third fallback", () => {
       client: gemini,
       openRouterClient: openRouter,
       env: { OPENROUTER_API_KEY: "test-key" },
+      overloadRetryDelayMs: 0,
     });
     expect(result.provider).toBe("openrouter");
     expect(result.usedFallback).toBe(true);
     // Usage records the actual model the free router picked.
     expect(result.usage.model).toBe("some/free-model:free");
     expect(openRouter.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "openrouter/free" }),
+      expect.objectContaining({ model: "z-ai/glm-5.3:free" }),
     );
   });
 
@@ -311,6 +316,7 @@ describe("OpenRouter third fallback", () => {
       client: gemini,
       openRouterClient: openRouter,
       env: { OPENROUTER_API_KEY: "test-key" },
+      overloadRetryDelayMs: 0,
     }).then(
       (): Error => {
         throw new Error("expected rejection");
@@ -321,7 +327,7 @@ describe("OpenRouter third fallback", () => {
     // Per-step diagnostics: why each provider failed, not just the last.
     expect(error.message).toContain("gemini-3.8-flash: quota");
     expect(error.message).toContain("gemini-3.5-flash-lite: overloaded");
-    expect(error.message).toContain("openrouter/free: timeout after");
+    expect(error.message).toContain("z-ai/glm-5.3:free: timeout after");
   });
 
   it("keeps quota copy when all failures are quota", async () => {
@@ -357,7 +363,7 @@ describe("OpenRouter third fallback", () => {
       (e: unknown) => e as Error,
     );
     expect(quotaError.message).toContain(
-      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; openrouter/free: quota",
+      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; z-ai/glm-5.3:free: quota",
     );
   });
 
@@ -386,7 +392,7 @@ describe("OpenRouter third fallback", () => {
     expect(error.kind).toBe("invalid_output");
     expect(error.message).toContain("gemini-3.8-flash: quota");
     expect(error.message).toContain("gemini-3.5-flash-lite: invalid output");
-    expect(error.message).toContain("openrouter/free: invalid output");
+    expect(error.message).toContain("z-ai/glm-5.3:free: invalid output");
   });
 
   it("single-provider failure message has no step summary", async () => {
@@ -467,6 +473,12 @@ describe("createOpenRouterClient", () => {
     ).toBe("Bearer secret-key");
     const body = JSON.parse(init.body as string);
     expect(body.model).toBe("openrouter/free");
+    expect(body.models).toEqual([
+      "openrouter/free",
+      "prime-intellect/intellect-4:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "google/gemma-4-31b-it:free",
+    ]);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
@@ -489,7 +501,7 @@ describe("createOpenRouterClient", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ status: 429, message: "rate limited" });
-    expect(openRouterModel({})).toBe("openrouter/free");
+    expect(openRouterModel({})).toBe("z-ai/glm-5.3:free");
     expect(openRouterModel({ OPENROUTER_MODEL: "x/y:free" })).toBe("x/y:free");
   });
 });
@@ -606,5 +618,103 @@ describe("empty AI responses are retryable", () => {
     expect(body.max_tokens).toBe(16_000);
     expect(body.reasoning).toEqual({ exclude: true });
     expect(body.response_format).toBeUndefined();
+  });
+});
+
+describe("Gemini overload retry", () => {
+  it("retries an overloaded Gemini step once, then succeeds on it", async () => {
+    let primaryCalls = 0;
+    const client = mockClient(async ({ model }) => {
+      if (model === "gemini-3.8-flash") {
+        primaryCalls++;
+        if (primaryCalls === 1) {
+          throw Object.assign(new Error("503 high demand"), { status: 503 });
+        }
+      }
+      return okResult(JSON.stringify(validPlan), model);
+    });
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client,
+      env: {},
+      overloadRetryDelayMs: 0,
+    });
+    expect(primaryCalls).toBe(2);
+    expect(result.usedFallback).toBe(false);
+    expect(result.usage.model).toBe("gemini-3.8-flash");
+    expect(client.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries overloaded fallback once before advancing to OpenRouter", async () => {
+    const seen: string[] = [];
+    const gemini = mockClient(async ({ model }) => {
+      seen.push(model);
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      throw Object.assign(new Error("503 unavailable"), { status: 503 });
+    });
+    const openRouter = mockClient(async () =>
+      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      openRouterClient: openRouter,
+      env: { OPENROUTER_API_KEY: "test-key" },
+      overloadRetryDelayMs: 0,
+    });
+    expect(seen).toEqual([
+      "gemini-3.8-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash-lite",
+    ]);
+    expect(result.provider).toBe("openrouter");
+  });
+
+  it("does not retry quota errors on the same step", async () => {
+    const seen: string[] = [];
+    const client = mockClient(async ({ model }) => {
+      seen.push(model);
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      return okResult(JSON.stringify(validPlan), model);
+    });
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client,
+      env: {},
+      overloadRetryDelayMs: 0,
+    });
+    expect(seen).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+    expect(result.usedFallback).toBe(true);
+  });
+});
+
+describe("openRouterModels fallback list", () => {
+  it("defaults to GLM and lists provider-side fallbacks deduped", () => {
+    expect(openRouterModels("z-ai/glm-5.3:free")).toEqual([
+      "z-ai/glm-5.3:free",
+      "prime-intellect/intellect-4:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "google/gemma-4-31b-it:free",
+    ]);
+    // Custom env model leads the list; duplicates are removed.
+    expect(openRouterModels("custom/model:free")[0]).toBe("custom/model:free");
+    expect(
+      openRouterModels("google/gemma-4-31b-it:free").filter(
+        (m) => m === "google/gemma-4-31b-it:free",
+      ),
+    ).toHaveLength(1);
   });
 });

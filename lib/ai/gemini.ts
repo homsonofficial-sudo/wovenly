@@ -14,7 +14,8 @@ import {
  * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
  * gemini-3.5-flash-lite, ~500 req/day) -> OpenRouter free models
- * (OPENROUTER_MODEL, default openrouter/free, ~50 req/day) when
+ * (OPENROUTER_MODEL, default z-ai/glm-5.3:free with provider-side
+ * free-model fallbacks, ~50 req/day) when
  * OPENROUTER_API_KEY is set. Quota/overload/timeout advances the chain.
  * Invalid output gets one repair retry per provider with the
  * validation error fed back, then the failure is surfaced honestly.
@@ -269,6 +270,20 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
 const MAX_CALLS = 5;
 /** A repair/advance retry needs at least this much deadline left. */
 const MIN_RETRY_REMAINING_MS = 5_000;
+/**
+ * Gemini 503 overload is often a transient spike (both Flash and
+ * Flash-Lite returned 503 live), so retry the same Gemini step once
+ * after a short backoff before advancing the chain. The backoff
+ * counts against the overall deadline, and the retry only happens
+ * with >12s of deadline left, so the generation profile still fits
+ * the 60s route limit (deadline cap truncates later steps).
+ */
+const OVERLOAD_RETRY_BACKOFF_MS = 3_000;
+const OVERLOAD_RETRY_MIN_REMAINING_MS = 12_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 async function callWithTimeout(
   client: GeminiClient,
@@ -294,6 +309,8 @@ export interface GenerateOptions {
   openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
+  /** Injectable for tests; defaults to OVERLOAD_RETRY_BACKOFF_MS. */
+  overloadRetryDelayMs?: number;
 }
 
 export interface GenerateJsonOptions<T> extends GenerateOptions {
@@ -386,7 +403,7 @@ function formatElapsed(elapsedMs: number): string {
 
 /**
  * Compact per-step summary, e.g. "gemini-3.8-flash: quota;
- * gemini-3.5-flash-lite: timeout after 35s; openrouter/free: empty
+ * gemini-3.5-flash-lite: timeout after 35s; z-ai/glm-5.3:free: empty
  * response". Without this, only the last provider's failure was
  * visible live and earlier steps (quota? timeout? overload?) were
  * undiagnosable.
@@ -463,8 +480,9 @@ function finalChainError(
  * Shared provider chain for JSON (planning) and text (generation).
  * - No provider key configured -> AiError not_configured (no network call).
  * - Chain: Gemini primary -> Gemini fallback -> OpenRouter free (if key
- *   set; skipped silently otherwise). Quota/503-overload/timeout on one
- *   step advances to the next.
+ *   set; skipped silently otherwise). Quota/timeout on one step advances
+ *   to the next; a Gemini 503 overload first retries the same step once
+ *   after ~3s backoff (deadline permitting), then advances.
  * - Invalid output -> one repair retry on the same provider feeding the
  *   validation problem back; still invalid -> advance to next provider
  *   with the original prompt. At most MAX_CALLS model calls total.
@@ -520,6 +538,7 @@ async function runAiChain<T>(
   let lastError: unknown = null;
   let stepIndex = 0;
   let repairedOnStep = false;
+  const overloadRetriedSteps = new Set<number>();
   let prompt = options.prompt;
   let lastInvalidText = "";
   let lastProblem = "";
@@ -562,6 +581,25 @@ async function runAiChain<T>(
       failures.push(
         classifyStepFailure(step, error, Date.now() - callStartedAt),
       );
+      const remainingMs = timeouts.deadlineMs - (Date.now() - startedAt);
+      if (
+        step.provider === "gemini" &&
+        isOverloadedError(error) &&
+        !isQuotaError(error) &&
+        !isTimeoutError(error) &&
+        !overloadRetriedSteps.has(stepIndex) &&
+        call < MAX_CALLS - 1 &&
+        remainingMs > OVERLOAD_RETRY_MIN_REMAINING_MS
+      ) {
+        overloadRetriedSteps.add(stepIndex);
+        await sleep(
+          Math.min(
+            options.overloadRetryDelayMs ?? OVERLOAD_RETRY_BACKOFF_MS,
+            remainingMs - OVERLOAD_RETRY_MIN_REMAINING_MS,
+          ),
+        );
+        continue;
+      }
       if (isRetryable(error) && stepIndex < steps.length - 1) {
         stepIndex++;
         repairedOnStep = false;

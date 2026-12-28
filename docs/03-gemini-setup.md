@@ -26,7 +26,7 @@ three, for **Production and Preview** (the default):
 | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` |
 | `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3a) |
-| `OPENROUTER_MODEL` | `openrouter/free` (optional; this is the default) |
+| `OPENROUTER_MODEL` | `z-ai/glm-5.3:free` (optional; this is the default) |
 
 Then **Deployments → latest → ⋯ → Redeploy** so the new variables are
 picked up.
@@ -66,16 +66,24 @@ Gemini 3.8 Flash (~20/day) -> Gemini 3.5 Flash-Lite (~500/day)
   -> OpenRouter free models (~50/day)
 ```
 
-Quota, overload (503) or timeout on one step automatically advances to
-the next. The OpenRouter step only runs when `OPENROUTER_API_KEY` is
+Quota or timeout on one step automatically advances to the next. A
+Gemini 503 overload first retries the same model once after ~3 seconds
+(overload spikes are often transient), then advances. The OpenRouter step only runs when `OPENROUTER_API_KEY` is
 set; without it, the chain ends at Flash-Lite exactly as before.
 
 1. Create a free account at [openrouter.ai](https://openrouter.ai) and
    generate an API key (no payment method needed for `:free` models).
 2. Add `OPENROUTER_API_KEY` in Vercel (Production + Preview), and
-   optionally `OPENROUTER_MODEL` — default `openrouter/free`, their
-   router that picks an available free model per request. You can pin a
-   specific `:free` model instead if you prefer.
+   optionally `OPENROUTER_MODEL` — default `z-ai/glm-5.3:free`, a
+   specific strong free coding model. (The `openrouter/free` router
+   returned empty responses live, so it is no longer the default.)
+   Each request also sends OpenRouter's `models` fallback array —
+   `prime-intellect/intellect-4:free`,
+   `nvidia/nemotron-3.5-lightning:free`, then
+   `google/gemma-4-31b-it:free` — so OpenRouter itself tries the next
+   free model when one is down. The free roster rotates: if a model
+   disappears, set `OPENROUTER_MODEL` to a current `:free` model in
+   Vercel, no code change needed.
 3. Redeploy.
 
 Free limits: roughly **50 requests/day** on `:free` models, rising to
@@ -84,7 +92,7 @@ spending them doesn't drop you back). Open models are weaker at
 multi-file code generation than Gemini, so this is a last-resort
 fallback — output still goes through the same Zod validation and repair
 retry before anything is saved, and `usage_records` logs the actual
-model the router picked.
+model OpenRouter actually used.
 
 ## 4. Test it live
 

@@ -133,8 +133,10 @@ describe("generateText chain", () => {
       maxOutputTokens: 1000,
       client,
       env: {},
+      overloadRetryDelayMs: 0,
     });
-    expect(seenFormats).toEqual(["text", "text"]);
+    // Primary 503, one same-step overload retry, then Flash-Lite.
+    expect(seenFormats).toEqual(["text", "text", "text"]);
     expect(result.usedFallback).toBe(true);
     expect(result.data.files).toHaveLength(4);
   });

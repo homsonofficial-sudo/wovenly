@@ -5,14 +5,32 @@ import type { GeminiCallResult, GeminiClient } from "./gemini";
  *
  * OPENROUTER_API_KEY is read from env by the caller and passed in here;
  * it is never sent to the browser, logged, or included in errors.
- * Default model "openrouter/free" is OpenRouter's free-models router,
- * which picks an available `:free` model per request.
+ * Default model is a specific strong free coding model, NOT the
+ * "openrouter/free" router — live, the router returned empty
+ * responses. The request also sends OpenRouter's `models` array so
+ * OpenRouter itself falls back through other free models when the
+ * primary is unavailable/overloaded. The free roster rotates, so
+ * OPENROUTER_MODEL can override the primary without a code change.
  */
+
+export const OPENROUTER_DEFAULT_MODEL = "z-ai/glm-5.3:free";
+
+/** Provider-side fallback models, tried by OpenRouter in order. */
+export const OPENROUTER_FALLBACK_MODELS = [
+  "prime-intellect/intellect-4:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "google/gemma-4-31b-it:free",
+] as const;
+
+/** Primary model first, then fallbacks, deduped. */
+export function openRouterModels(primaryModel: string): string[] {
+  return [...new Set([primaryModel, ...OPENROUTER_FALLBACK_MODELS])];
+}
 
 export function openRouterModel(
   env: Record<string, string | undefined> = process.env,
 ): string {
-  return env.OPENROUTER_MODEL?.trim() || "openrouter/free";
+  return env.OPENROUTER_MODEL?.trim() || OPENROUTER_DEFAULT_MODEL;
 }
 
 export function isOpenRouterConfigured(
@@ -68,6 +86,9 @@ export function createOpenRouterClient(
           },
           body: JSON.stringify({
             model,
+            // Provider-side fallback: if the primary free model is
+            // down/overloaded, OpenRouter tries these in order.
+            models: openRouterModels(model),
             messages: [
               { role: "system", content: systemInstruction },
               { role: "user", content: prompt },
@@ -125,7 +146,7 @@ export function createOpenRouterClient(
       const result: GeminiCallResult = {
         text,
         usage: {
-          // Record the actual model the free router picked, when reported.
+          // Record the actual model OpenRouter used, when reported.
           model: body?.model?.trim() || model,
           inputTokens: body?.usage?.prompt_tokens ?? null,
           outputTokens: body?.usage?.completion_tokens ?? null,
