@@ -851,26 +851,40 @@ describe("NVIDIA Nemotron third fallback", () => {
 });
 
 describe("createNvidiaClient", () => {
-  it("posts OpenAI-compatible chat completions to NIM and maps usage/model", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-          choices: [{ message: { content: '{"ok":true}' } }],
-          usage: { prompt_tokens: 11, completion_tokens: 22 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createNvidiaClient("nvapi-secret", fetchFn as never);
-    const result = await client.generate({
+  const sse = (chunks: unknown[]) =>
+    chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") +
+    "data: [DONE]\n\n";
+  const sseResponse = (body: string, status = 200) =>
+    new Response(body, {
+      status,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  const gen = (client: ReturnType<typeof createNvidiaClient>, format: "json" | "text" = "json") =>
+    client.generate({
       model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       systemInstruction: "sys",
       prompt: "hello",
       maxOutputTokens: 32768,
-      format: "json",
+      format,
       signal: new AbortController().signal,
     });
+
+  it("streams SSE, accumulates delta.content, ignores reasoning, maps usage/model", async () => {
+    const fetchFn = vi.fn(async () =>
+      sseResponse(
+        sse([
+          {
+            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+            choices: [{ delta: { reasoning_content: "thinking hard" } }],
+          },
+          { choices: [{ delta: { content: '{"ok":' } }] },
+          { choices: [{ delta: { content: "true}" }, finish_reason: "stop" }] },
+          { choices: [], usage: { prompt_tokens: 11, completion_tokens: 22 } },
+        ]),
+      ),
+    );
+    const client = createNvidiaClient("nvapi-secret", fetchFn as never);
+    const result = await gen(client);
     expect(result.text).toBe('{"ok":true}');
     expect(result.usage).toEqual({
       model: "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -888,63 +902,77 @@ describe("createNvidiaClient", () => {
     const body = JSON.parse(init.body as string);
     expect(body.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     expect(body.max_tokens).toBe(8_000);
+    expect(body.stream).toBe(true);
+    expect(body.stream_options).toEqual({ include_usage: true });
+    expect(body.top_p).toBe(0.95);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.reasoning_budget).toBe(0);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
 
-  it("retries JSON mode without response_format on HTTP 400", async () => {
+  it("parses SSE lines split across network reads", async () => {
+    const payload = sse([
+      { choices: [{ delta: { content: "SUMMARY: split " } }] },
+      { choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] },
+    ]);
+    const bytes = new TextEncoder().encode(payload);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // Split mid-line and mid-JSON.
+        controller.enqueue(bytes.slice(0, 17));
+        controller.enqueue(bytes.slice(17, 61));
+        controller.enqueue(bytes.slice(61));
+        controller.close();
+      },
+    });
+    const fetchFn = vi.fn(
+      async () =>
+        new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    );
+    const client = createNvidiaClient("k", fetchFn as never);
+    const result = await gen(client, "text");
+    expect(result.text).toBe("SUMMARY: split ok");
+  });
+
+  it("retries bare (no extras, no response_format) on HTTP 400", async () => {
     let calls = 0;
     const fetchFn = vi.fn(async () => {
       calls++;
       if (calls === 1) {
         return new Response(
-          JSON.stringify({ error: { message: "response_format unsupported" } }),
+          JSON.stringify({ error: { message: "chat_template_kwargs unsupported" } }),
           { status: 400, headers: { "Content-Type": "application/json" } },
         );
       }
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { content: '{"ok":true}' } }],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
+      return sseResponse(
+        sse([{ choices: [{ delta: { content: '{"ok":true}' } }] }]),
       );
     });
     const client = createNvidiaClient("k", fetchFn as never);
-    const result = await client.generate({
-      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      systemInstruction: "s",
-      prompt: "p",
-      maxOutputTokens: 100,
-      format: "json",
-      signal: new AbortController().signal,
-    });
+    const result = await gen(client);
     expect(result.text).toBe('{"ok":true}');
     expect(calls).toBe(2);
     const [, secondInit] = fetchFn.mock.calls[1] as unknown as [
       string,
       RequestInit,
     ];
-    expect(
-      JSON.parse(secondInit.body as string).response_format,
-    ).toBeUndefined();
+    const secondBody = JSON.parse(secondInit.body as string);
+    expect(secondBody.response_format).toBeUndefined();
+    expect(secondBody.chat_template_kwargs).toBeUndefined();
+    expect(secondBody.reasoning_budget).toBeUndefined();
+    expect(secondBody.stream).toBe(true);
   });
 
-  it("text format omits response_format; errors preserve status; empty content is 503 with diagnostics", async () => {
+  it("text format omits response_format; HTTP errors preserve status; mid-stream error throws", async () => {
     const okFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({ choices: [{ message: { content: "SUMMARY: ok" } }] }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
+      sseResponse(sse([{ choices: [{ delta: { content: "SUMMARY: ok" } }] }])),
     );
     const client = createNvidiaClient("k", okFetch as never);
-    await client.generate({
-      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      systemInstruction: "s",
-      prompt: "p",
-      maxOutputTokens: 100,
-      format: "text",
-      signal: new AbortController().signal,
-    });
+    await gen(client, "text");
     const [, init] = okFetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(init.body as string).response_format).toBeUndefined();
 
@@ -957,45 +985,51 @@ describe("createNvidiaClient", () => {
         }),
       ) as never,
     );
-    await expect(
-      rateLimited.generate({
-        model: "m",
-        systemInstruction: "s",
-        prompt: "p",
-        maxOutputTokens: 10,
-        format: "text",
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({ status: 429, message: "rate limited" });
+    await expect(gen(rateLimited, "text")).rejects.toMatchObject({
+      status: 429,
+      message: "rate limited",
+    });
 
+    const midStream = createNvidiaClient(
+      "k",
+      vi.fn(async () =>
+        sseResponse(
+          sse([
+            { choices: [{ delta: { content: "partial" } }] },
+            { error: { code: 503, message: "engine overloaded" } },
+          ]),
+        ),
+      ) as never,
+    );
+    await expect(gen(midStream, "text")).rejects.toMatchObject({
+      status: 503,
+      message: "engine overloaded",
+    });
+  });
+
+  it("empty streamed content is 503 with diagnostics, reasoning never leaked", async () => {
     const empty = createNvidiaClient(
       "k",
       vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-            choices: [
-              {
-                message: { content: null, reasoning: "thinking..." },
-                finish_reason: "length",
-              },
-            ],
-            usage: { prompt_tokens: 5, completion_tokens: 6 },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
+        sseResponse(
+          sse([
+            {
+              model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+              choices: [
+                {
+                  delta: { content: null, reasoning_content: "thinking..." },
+                  finish_reason: "length",
+                },
+              ],
+            },
+            { choices: [], usage: { prompt_tokens: 5, completion_tokens: 6 } },
+          ]),
         ),
       ) as never,
     );
     let caught: unknown;
     try {
-      await empty.generate({
-        model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-        systemInstruction: "s",
-        prompt: "p",
-        maxOutputTokens: 100,
-        format: "text",
-        signal: new AbortController().signal,
-      });
+      await gen(empty, "text");
     } catch (e) {
       caught = e;
     }
