@@ -152,6 +152,8 @@ export function fallbackNotice(input: {
   actualChoice?: ConcreteModelId | null;
   /** Raw provider model name that answered (usage record). */
   actualModel?: string | null;
+  /** Why the first-choice model failed (sanitized, short). */
+  reason?: string | null;
 }): string | null {
   if (!input.usedFallback) return null;
   const actualLabel = input.actualChoice
@@ -164,5 +166,6 @@ export function fallbackNotice(input: {
   if (input.choice === "auto") {
     return `A fallback AI model was used: ${actual}.`;
   }
-  return `${modelLabel(input.choice)} was busy, so ${actual} was used instead.`;
+  const why = input.reason ? ` (${input.reason})` : "";
+  return `${modelLabel(input.choice)} was busy${why}, so ${actual} was used instead.`;
 }

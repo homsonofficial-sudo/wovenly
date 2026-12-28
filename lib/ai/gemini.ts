@@ -733,6 +733,9 @@ async function runAiChain<T>(
           usedFallback,
           actualChoice: step.choiceId,
           actualModel: result.usage.model,
+          reason: failures[0]
+            ? formatStepFailures([failures[0]]).slice(0, 200)
+            : null,
         }),
       };
     }
