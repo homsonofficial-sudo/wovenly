@@ -6,9 +6,22 @@
  * Returns null until a Supabase project is connected, so the app renders
  * (with a clear "not connected yet" notice) before integration instead
  * of crashing or faking data.
+ *
+ * Each variable is referenced directly (process.env.NEXT_PUBLIC_...) so
+ * Next.js inlines it into the browser bundle at build time. Passing the
+ * whole process.env object would leave client components with an empty
+ * object and a false "not connected" state.
  */
+function defaultSource(): Record<string, string | undefined> {
+  return {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+  };
+}
+
 export function getSupabaseEnv(
-  source: Record<string, string | undefined> = process.env,
+  source: Record<string, string | undefined> = defaultSource(),
 ): { url: string; anonKey: string } | null {
   const url = source.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = source.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
@@ -18,7 +31,7 @@ export function getSupabaseEnv(
 }
 
 export function isSupabaseConfigured(
-  source: Record<string, string | undefined> = process.env,
+  source: Record<string, string | undefined> = defaultSource(),
 ): boolean {
   return getSupabaseEnv(source) !== null;
 }
@@ -34,7 +47,7 @@ export function requireSupabaseEnv(): { url: string; anonKey: string } {
 }
 
 export function siteUrl(
-  source: Record<string, string | undefined> = process.env,
+  source: Record<string, string | undefined> = defaultSource(),
 ): string {
   return (source.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").replace(
     /\/+$/,
