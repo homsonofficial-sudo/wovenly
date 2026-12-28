@@ -541,12 +541,12 @@ describe("createOpenRouterClient", () => {
 });
 
 describe("timeout profiles by format", () => {
-  it("planning (json) keeps 12/15/6/12s inside the 60s route limit", () => {
+  it("planning (json) keeps 12/15/12/12s inside the 60s route limit", () => {
     const p = timeoutProfile("json");
     expect(p).toEqual({
       primaryMs: 12_000,
       fallbackMs: 15_000,
-      nvidiaMs: 6_000,
+      nvidiaMs: 12_000,
       openRouterMs: 12_000,
       deadlineMs: 55_000,
     });
@@ -554,12 +554,12 @@ describe("timeout profiles by format", () => {
       p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
     ).toBeLessThan(60_000);
   });
-  it("generation (text) is 8/20/8/12s with a 57s deadline", () => {
+  it("generation (text) is 8/20/15/12s with a 57s deadline", () => {
     const p = timeoutProfile("text");
     expect(p).toEqual({
       primaryMs: 8_000,
       fallbackMs: 20_000,
-      nvidiaMs: 8_000,
+      nvidiaMs: 15_000,
       openRouterMs: 12_000,
       deadlineMs: 57_000,
     });
@@ -935,8 +935,9 @@ describe("createNvidiaClient", () => {
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ include_usage: true });
     expect(body.top_p).toBe(0.95);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
-    expect(body.reasoning_budget).toBe(16_384);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.temperature).toBe(0.7);
+    expect(body.reasoning_budget).toBe(0);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
@@ -994,6 +995,7 @@ describe("createNvidiaClient", () => {
     expect(secondBody.response_format).toBeUndefined();
     expect(secondBody.chat_template_kwargs).toBeUndefined();
     expect(secondBody.reasoning_budget).toBeUndefined();
+    expect(secondBody.stream_options).toBeUndefined();
     expect(secondBody.stream).toBe(true);
   });
 
@@ -1037,6 +1039,66 @@ describe("createNvidiaClient", () => {
     });
   });
 
+  it("strips inline <think> blocks from streamed content", async () => {
+    const client = createNvidiaClient(
+      "k",
+      vi.fn(async () =>
+        sseResponse(
+          sse([
+            { choices: [{ delta: { content: "<think>plan the site</think>SUMMARY: ok" } }] },
+          ]),
+        ),
+      ) as never,
+    );
+    const result = await gen(client, "text");
+    expect(result.text).toBe("SUMMARY: ok");
+  });
+
+  it("handles non-SSE application/json responses", async () => {
+    const client = createNvidiaClient(
+      "k",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+            choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 3, completion_tokens: 4 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ) as never,
+    );
+    const result = await gen(client);
+    expect(result.text).toBe('{"ok":true}');
+    expect(result.usage).toEqual({
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+      inputTokens: 3,
+      outputTokens: 4,
+    });
+  });
+
+  it("retries bare on HTTP 422", async () => {
+    let calls = 0;
+    const fetchFn = vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: { message: "unprocessable" } }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return sseResponse(sse([{ choices: [{ delta: { content: "SUMMARY: ok" } }] }]));
+    });
+    const client = createNvidiaClient("k", fetchFn as never);
+    const result = await gen(client, "text");
+    expect(result.text).toBe("SUMMARY: ok");
+    expect(calls).toBe(2);
+    const [, secondInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+    const secondBody = JSON.parse(secondInit.body as string);
+    expect(secondBody.stream_options).toBeUndefined();
+    expect(secondBody.chat_template_kwargs).toBeUndefined();
+  });
+
   it("empty streamed content is 503 with diagnostics, reasoning never leaked", async () => {
     const empty = createNvidiaClient(
       "k",
@@ -1067,7 +1129,8 @@ describe("createNvidiaClient", () => {
     const msg = (caught as Error).message;
     expect(msg).toContain("NVIDIA NIM returned an empty response");
     expect(msg).toContain("finish_reason=length");
-    expect(msg).toContain("reasoning=11 chars");
+    expect(msg).toContain("contentChars=0");
+    expect(msg).toContain("reasoningChars=11");
     expect(msg).not.toContain("thinking...");
   });
 });

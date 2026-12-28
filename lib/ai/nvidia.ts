@@ -70,6 +70,11 @@ export class NvidiaError extends Error {
 
 type FetchFn = typeof fetch;
 
+/** Remove inline <think>...</think> reasoning blocks some models emit in content. */
+export function stripThinkBlocks(text: string): string {
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trimStart();
+}
+
 function errorFromBody(body: NvidiaChunk | null, httpStatus: number): NvidiaError {
   const errObj =
     body?.error && typeof body.error === "object" ? body.error : null;
@@ -87,7 +92,7 @@ export function createNvidiaClient(
   fetchFn: FetchFn = fetch,
 ): GeminiClient {
   return {
-    async generate({ model, systemInstruction, prompt, maxOutputTokens, format, signal }) {
+    async generate({ model, systemInstruction, prompt, format, signal }) {
       const post = (withExtras: boolean) =>
         fetchFn("https://integrate.api.nvidia.com/v1/chat/completions", {
           method: "POST",
@@ -106,19 +111,18 @@ export function createNvidiaClient(
             // asks 32768, free endpoints often reject or return empty
             // on very large max_tokens.
             max_tokens: 16_384,
-            temperature: 1,
+            temperature: 0.7,
             top_p: 0.95,
             stream: true,
-            stream_options: { include_usage: true },
             ...(withExtras
               ? {
-                  // Official sample sends extra_body with thinking ON
-                  // and a large reasoning budget; we want code fast,
-                  // so thinking off / zero reasoning budget. These
-                  // are top-level fields in the raw HTTP body
-                  // (extra_body is an SDK-only wrapper).
-                  chat_template_kwargs: { enable_thinking: true },
-                  reasoning_budget: 16_384,
+                  stream_options: { include_usage: true },
+                  // Thinking OFF / zero reasoning budget: reasoning
+                  // at ~16 tok/s on the free endpoint timed out live
+                  // (2026-12-28); we want code fast. Top-level fields
+                  // in the raw HTTP body (extra_body is SDK-only).
+                  chat_template_kwargs: { enable_thinking: false },
+                  reasoning_budget: 0,
                   // JSON mode only for planning; generation is plain
                   // text in a delimiter file format. NIM supports
                   // json_object on many models but not all.
@@ -132,8 +136,9 @@ export function createNvidiaClient(
         });
 
       let response = await post(true);
-      if (response.status === 400) {
-        // Some models reject chat_template_kwargs / reasoning_budget /
+      if (response.status === 400 || response.status === 422) {
+        // Some models reject stream_options / chat_template_kwargs /
+        // reasoning_budget /
         // response_format. Retry once bare (prompt already demands
         // the format, and output is validated either way). Drain the
         // first body so the connection can be reused.
@@ -198,20 +203,37 @@ export function createNvidiaClient(
         handleChunk(chunk);
       };
 
-      if (response.body) {
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        // NIM ignored stream:true and returned a plain JSON body.
+        handleChunk((await response.json()) as NvidiaChunk);
+      } else if (response.body) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let newline = buffer.indexOf("\n");
-          while (newline >= 0) {
-            handleLine(buffer.slice(0, newline));
-            buffer = buffer.slice(newline + 1);
-            newline = buffer.indexOf("\n");
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let newline = buffer.indexOf("\n");
+            while (newline >= 0) {
+              handleLine(buffer.slice(0, newline));
+              buffer = buffer.slice(newline + 1);
+              newline = buffer.indexOf("\n");
+            }
           }
+        } catch (error) {
+          if (error instanceof NvidiaError) throw error;
+          // Preserve AbortError name (chain maps it to timeout) but
+          // record how much actually arrived before the abort.
+          const name = (error as { name?: string })?.name ?? "Error";
+          throw Object.assign(
+            new Error(
+              `NVIDIA NIM stream aborted (contentChars=${text.length}, reasoningChars=${reasoningChars}, chunks=${chunkCount})`,
+            ),
+            { name },
+          );
         }
         buffer += decoder.decode();
         if (buffer.trim()) handleLine(buffer);
@@ -222,6 +244,8 @@ export function createNvidiaClient(
         for (const line of raw.split("\n")) handleLine(line);
       }
 
+      const rawContentChars = text.length;
+      text = stripThinkBlocks(text);
       if (!text.trim()) {
         // Empty content (reasoning consumed the budget, endpoint
         // overloaded): 503 so the chain treats it as retryable
@@ -235,7 +259,8 @@ export function createNvidiaClient(
           `chunks=${chunkCount}`,
           `prompt_tokens=${promptTokens ?? "?"}`,
           `completion_tokens=${completionTokens ?? "?"}`,
-          `reasoning=${reasoningChars > 0 ? `${reasoningChars} chars` : "absent"}`,
+          `contentChars=${rawContentChars}`,
+          `reasoningChars=${reasoningChars}`,
         ].join(", ");
         throw new NvidiaError(
           503,

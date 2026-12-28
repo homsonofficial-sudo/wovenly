@@ -285,14 +285,14 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
     ? {
         primaryMs: 8_000,
         fallbackMs: 20_000,
-        nvidiaMs: 8_000,
+        nvidiaMs: 15_000,
         openRouterMs: 12_000,
         deadlineMs: 57_000,
       }
     : {
         primaryMs: 12_000,
         fallbackMs: 15_000,
-        nvidiaMs: 6_000,
+        nvidiaMs: 12_000,
         openRouterMs: 12_000,
         deadlineMs: 55_000,
       };
@@ -510,6 +510,15 @@ function isRetryableFailure(failure: StepFailure): boolean {
  * is visible why each provider failed, not just the last one.
  * Single-provider failures keep their previous message unchanged.
  */
+/** Server-side only: full per-step detail for Vercel logs (sanitized). */
+function logFailureDetails(scope: string, failures: StepFailure[]): void {
+  for (const f of failures) {
+    console.error(
+      `[wovenly-ai] ${scope} step provider=${f.provider} model=${f.model} kind=${f.kind} elapsedMs=${f.elapsedMs} detail=${sanitizeForLog(f.detail).slice(0, 500)}`,
+    );
+  }
+}
+
 function finalChainError(
   failures: StepFailure[],
   lastError: unknown,
@@ -519,6 +528,7 @@ function finalChainError(
   if (summary) {
     console.error(`[wovenly-ai] chain failed: ${summary}`);
   }
+  logFailureDetails("chain", failures);
   if (failures.length > 0 && failures.every((f) => f.kind === "quota")) {
     const mapped = mapGeminiError(lastError, model);
     return summary
@@ -555,6 +565,7 @@ function finalStrictError(
   if (summary) {
     console.error(`[wovenly-ai] strict choice failed: ${summary}`);
   }
+  logFailureDetails("strict", failures);
   const last = failures[failures.length - 1];
   const kind: AiErrorKind =
     last?.kind === "quota"
