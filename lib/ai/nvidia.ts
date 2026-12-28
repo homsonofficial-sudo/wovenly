@@ -105,8 +105,8 @@ export function createNvidiaClient(
             // Cap output tokens like the OpenRouter step: generation
             // asks 32768, free endpoints often reject or return empty
             // on very large max_tokens.
-            max_tokens: Math.min(maxOutputTokens, 8_000),
-            temperature: 0.7,
+            max_tokens: 16_384,
+            temperature: 1,
             top_p: 0.95,
             stream: true,
             stream_options: { include_usage: true },
@@ -117,8 +117,8 @@ export function createNvidiaClient(
                   // so thinking off / zero reasoning budget. These
                   // are top-level fields in the raw HTTP body
                   // (extra_body is an SDK-only wrapper).
-                  chat_template_kwargs: { enable_thinking: false },
-                  reasoning_budget: 0,
+                  chat_template_kwargs: { enable_thinking: true },
+                  reasoning_budget: 16_384,
                   // JSON mode only for planning; generation is plain
                   // text in a delimiter file format. NIM supports
                   // json_object on many models but not all.

@@ -931,12 +931,12 @@ describe("createNvidiaClient", () => {
     );
     const body = JSON.parse(init.body as string);
     expect(body.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
-    expect(body.max_tokens).toBe(8_000);
+    expect(body.max_tokens).toBe(16_384);
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ include_usage: true });
     expect(body.top_p).toBe(0.95);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
-    expect(body.reasoning_budget).toBe(0);
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
+    expect(body.reasoning_budget).toBe(16_384);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
