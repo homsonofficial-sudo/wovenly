@@ -48,7 +48,7 @@ Respond with ONLY a JSON object (no markdown fences, no commentary) matching exa
 
 File rules (strict):
 - Required files: "index.html", "src/main.tsx", "src/App.tsx", "src/styles.css", "package.json", "README.md".
-- You may add a few component files under "src/components/" and assets under "public/". Maximum 16 files total; keep each file focused.
+- You may add a few component files under "src/components/" and assets under "public/". Maximum 10 files total; keep each file focused. HARD SIZE BUDGET: total content of all files together must stay under 45,000 characters so the JSON response is never truncated — write compact CSS (no excessive repetition), concise components, and do not pad copy.
 - Paths only under src/ or public/, plus the root files named above. No other paths.
 - package.json dependencies may ONLY be: react, react-dom, lucide-react.
 - Plain CSS in src/styles.css (imported by src/main.tsx). No Tailwind, no CSS frameworks, no external images or fonts from CDNs except a Google Fonts @import in CSS. Use CSS gradients and inline SVG for visuals. Icons from lucide-react.
@@ -61,7 +61,7 @@ Quality rules:
 - Beautiful, modern design following the plan's colors and typography: generous spacing, clear hierarchy, hover states, smooth scroll, sticky header with working anchor nav, mobile menu.
 - Fully responsive (mobile-first media queries), accessible (semantic landmarks, alt/aria labels, focus states, sufficient contrast).
 - Interactive where the plan says so (tabs, accordions, galleries, form with front-end success state, etc.) using React state.
-- Keep total output compact but complete: prefer one rich App.tsx plus styles.css over many tiny files.`;
+- Keep total output compact but complete: prefer one rich App.tsx plus styles.css over many tiny files. Escape JSON strings correctly (newlines as \\n inside file content strings).`;
 
 export function generateUserPrompt(input: {
   name: string;

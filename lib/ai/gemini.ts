@@ -170,8 +170,17 @@ export function mapGeminiError(error: unknown, model: string): AiError {
 function extractJson(text: string): unknown {
   const trimmed = text.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  return JSON.parse(candidate);
+  let candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    // Models sometimes wrap JSON in prose or add trailing commas.
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) candidate = candidate.slice(start, end + 1);
+    candidate = candidate.replace(/,\s*([}\]])/g, "$1");
+    return JSON.parse(candidate);
+  }
 }
 
 // Timeout budget: routes cap at maxDuration=60s on Vercel, so the
