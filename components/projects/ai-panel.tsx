@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,6 +19,22 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { WebsitePlan } from "@/lib/validations/plan";
 import { ModelPicker, useModelChoice } from "@/components/ai/model-picker";
 import type { ModelChoiceId } from "@/lib/ai/models";
+import {
+  FILE_SEQUENCE,
+  initialSequenceState,
+  isSequenceComplete,
+  parseSseBuffer,
+  remainingFiles,
+  sequenceAppendChunk,
+  sequenceCompleteFile,
+  sequenceFailFile,
+  sequenceResetStream,
+  sequenceStartFile,
+  summarizeFile,
+  templatedPackageJson,
+  usesFileByFile,
+  type SequenceState,
+} from "@/lib/ai/file-sequence";
 
 export interface ProjectFileSummary {
   path: string;
@@ -71,6 +87,15 @@ export function AiPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [modelChoice, setModelChoice] = useModelChoice();
+  const [sequence, setSequence] = useState<SequenceState | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const streamPaneRef = useRef<HTMLPreElement | null>(null);
+
+  // Keep the live code pane pinned to the newest streamed lines.
+  useEffect(() => {
+    const pane = streamPaneRef.current;
+    if (pane) pane.scrollTop = pane.scrollHeight;
+  }, [sequence?.streamingText]);
 
   async function runPlan() {
     setBusy("plan");
@@ -115,6 +140,134 @@ export function AiPanel({
       setBusy(null);
     }
   }
+
+  /** Stream one file from /api/ai/generate-file into the sequence state. */
+  async function streamOneFile(
+    state: SequenceState,
+    path: string,
+  ): Promise<SequenceState> {
+    let current = sequenceStartFile(state, path);
+    setSequence(current);
+    const app = current.completed.find((f) => f.path === "src/App.tsx");
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const response = await fetch("/api/ai/generate-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        projectId,
+        model: modelChoice,
+        filePath: path,
+        previousFiles: current.completed.map((f) => ({
+          path: f.path,
+          summary: summarizeFile(f),
+        })),
+        ...(path === "src/styles.css" && app
+          ? { appContent: app.content }
+          : {}),
+      }),
+    });
+    if (!response.ok || !response.body) {
+      const data = (await response.json().catch(() => null)) as
+        | { error?: string }
+        | null;
+      throw new Error(data?.error ?? `Could not generate ${path}.`);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseBuffer(buffer);
+      buffer = parsed.rest;
+      for (const event of parsed.events) {
+        if (event.type === "chunk") {
+          current = sequenceAppendChunk(current, event.text);
+          setSequence(current);
+        } else if (event.type === "reset") {
+          current = sequenceResetStream(current);
+          setSequence(current);
+        } else if (event.type === "done") {
+          current = sequenceCompleteFile(current, event.file);
+          setSequence(current);
+          return current;
+        } else if (event.type === "error") {
+          throw new Error(event.error);
+        }
+      }
+    }
+    throw new Error(`The stream for ${path} ended early. Please retry.`);
+  }
+
+  /**
+   * File-by-file generation for slow models: stream each file live,
+   * keep completed files on failure, resume from the failed file.
+   */
+  async function runGenerateFileByFile(resume?: SequenceState) {
+    setBusy("generate");
+    setError(null);
+    setNotice(null);
+    let state = resume ?? initialSequenceState;
+    setSequence(state);
+    try {
+      for (const spec of remainingFiles(state)) {
+        if (spec.templated) {
+          state = sequenceCompleteFile(state, {
+            path: spec.path,
+            content: templatedPackageJson(plan?.siteName ?? "wovenly-site"),
+          });
+          setSequence(state);
+          continue;
+        }
+        try {
+          state = await streamOneFile(state, spec.path);
+        } catch (e) {
+          const message =
+            e instanceof Error && e.name === "AbortError"
+              ? "Stopped. Completed files are kept — resume when ready."
+              : e instanceof Error
+                ? e.message
+                : `Could not generate ${spec.path}.`;
+          state = sequenceFailFile(state, spec.path, message);
+          setSequence(state);
+          setError(`${spec.path} failed: ${message}`);
+          return;
+        }
+      }
+      if (!isSequenceComplete(state)) return;
+      const response = await fetch("/api/ai/generate-complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId,
+          model: modelChoice,
+          files: state.completed,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok: boolean; error?: string; [key: string]: unknown }
+        | null;
+      if (!data?.ok) {
+        throw new Error(data?.error ?? "Could not save the generated files.");
+      }
+      setFiles(data.files as ProjectFileSummary[]);
+      const notes = (data.notes as string[] | undefined) ?? [];
+      setNotice(
+        `Website generated file by file — version ${data.versionNumber as number}, ${(data.files as unknown[]).length} files.${notes.length ? ` Notes: ${notes.join(" ")}` : ""}`,
+      );
+      setSequence(null);
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Generation failed.");
+    } finally {
+      abortRef.current = null;
+      setBusy(null);
+    }
+  }
+
 
   return (
     <Card className="mt-8 border-accent/40 shadow-[0_24px_60px_-28px_rgb(139_124_255/0.5)]">
@@ -172,7 +325,7 @@ export function AiPanel({
               {plan && (
                 <Button
                   type="button"
-                  onClick={runGenerate}
+                  onClick={() => (usesFileByFile(modelChoice) ? void runGenerateFileByFile() : void runGenerate())}
                   disabled={busy !== null || !aiConfigured}
                 >
                   {busy === "generate" ? (
@@ -190,11 +343,62 @@ export function AiPanel({
             </div>
             {busy && (
               <p className="mt-3 text-sm text-muted-foreground" role="status">
-                The AI is working — real generation, no fake progress bar.
-                Keep this tab open.
+                {sequence
+                  ? "Generating file by file — watch the code arrive live. Keep this tab open."
+                  : "The AI is working — real generation, no fake progress bar. Keep this tab open."}
               </p>
             )}
           </>
+        )}
+
+        {sequence && (
+          <div className="mt-4 rounded-[12px] border border-border bg-elevated p-4">
+            <ol className="space-y-1.5 text-sm">
+              {FILE_SEQUENCE.map((spec) => {
+                const done = sequence.completed.some((f) => f.path === spec.path);
+                const active = sequence.currentPath === spec.path;
+                const failed = sequence.failedPath === spec.path;
+                return (
+                  <li key={spec.path} className="flex items-center gap-2 font-mono text-xs">
+                    {done ? (
+                      <CheckCircle2 className="size-4 text-mint" aria-hidden="true" />
+                    ) : active ? (
+                      <Loader2 className="size-4 animate-spin text-accent" aria-hidden="true" />
+                    ) : failed ? (
+                      <AlertCircle className="size-4 text-red-300" aria-hidden="true" />
+                    ) : (
+                      <span className="size-4 rounded-full border border-border" aria-hidden="true" />
+                    )}
+                    <span className={done ? "text-muted-foreground" : ""}>{spec.path}</span>
+                    {spec.templated && <span className="text-muted-foreground">(templated)</span>}
+                    {active && <span className="text-muted-foreground">streaming…</span>}
+                  </li>
+                );
+              })}
+            </ol>
+            {(sequence.currentPath || sequence.streamingText) && (
+              <pre
+                ref={streamPaneRef}
+                className="mt-3 max-h-72 overflow-auto rounded-[10px] border border-border bg-panel p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap"
+                aria-label={`Live code for ${sequence.currentPath ?? "current file"}`}
+              >
+                {sequence.streamingText || "Waiting for first tokens…"}
+              </pre>
+            )}
+            <div className="mt-3 flex flex-wrap gap-3">
+              {busy === "generate" && (
+                <Button type="button" variant="secondary" onClick={() => abortRef.current?.abort()}>
+                  Stop
+                </Button>
+              )}
+              {sequence.failedPath && busy === null && (
+                <Button type="button" onClick={() => void runGenerateFileByFile(sequence)}>
+                  <RefreshCw className="size-4" aria-hidden="true" />
+                  Resume from {sequence.failedPath}
+                </Button>
+              )}
+            </div>
+          </div>
         )}
 
         {error && (

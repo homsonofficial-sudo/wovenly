@@ -180,3 +180,20 @@ describe("createOpenRouterClient", () => {
     expect(stripThinkBlocks("hello")).toBe("hello");
   });
 });
+
+describe("onChunk streaming callback", () => {
+  it("forwards each content delta live, in order", async () => {
+    const fetchFn = vi.fn(async () =>
+      sseResponse([chunk("export "), chunk("default "), chunk("App;"), "data: [DONE]"]),
+    );
+    const client = createOpenRouterClient("test-key", fetchFn as never);
+    const seen: string[] = [];
+    const result = await client.generate({
+      ...baseParams,
+      format: "text",
+      onChunk: (text) => seen.push(text),
+    });
+    expect(seen).toEqual(["export ", "default ", "App;"]);
+    expect(result.text).toBe("export default App;");
+  });
+});

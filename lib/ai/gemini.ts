@@ -79,6 +79,8 @@ export interface GeminiClient {
     /** "json" forces JSON output mode; "text" leaves output plain. */
     format: AiFormat;
     signal: AbortSignal;
+    /** Live token chunks as they arrive (file-by-file streaming). */
+    onChunk?: (text: string) => void;
   }): Promise<GeminiCallResult>;
 }
 
@@ -131,21 +133,41 @@ export function createGeminiClient(apiKey: string): GeminiClient {
       maxOutputTokens,
       format,
       signal,
+      onChunk,
     }) {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
+      const config = {
           systemInstruction,
-          // Only force JSON mode for planning; generation is plain
-          // text in a delimiter file format (no JSON escaping).
           ...(format === "json"
             ? { responseMimeType: "application/json" }
             : {}),
           temperature: 0.7,
           maxOutputTokens,
           abortSignal: signal,
-        },
+        };
+      if (onChunk) {
+        const stream = await ai.models.generateContentStream({
+          model,
+          contents: prompt,
+          config,
+        });
+        let text = "";
+        let inputTokens: number | null = null;
+        let outputTokens: number | null = null;
+        let last: { text?: string; candidates?: Array<{ finishReason?: string }>; promptFeedback?: { blockReason?: string } } = {};
+        for await (const chunk of stream) {
+          last = chunk;
+          const piece = chunk.text ?? "";
+          if (piece) { text += piece; onChunk(piece); }
+          inputTokens = chunk.usageMetadata?.promptTokenCount ?? inputTokens;
+          outputTokens = chunk.usageMetadata?.candidatesTokenCount ?? outputTokens;
+        }
+        if (!text.trim()) geminiResponseText(last); // throws empty-response
+        return { text, usage: { model, inputTokens, outputTokens } };
+      }
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config,
       });
       return {
         text: geminiResponseText(response),
@@ -402,6 +424,10 @@ export interface GenerateOptions {
    * and strict same-model retries. Defaults per path.
    */
   overloadRetryDelayMs?: number;
+  /** Live token chunks from the answering attempt (streaming UI). */
+  onChunk?: (text: string) => void;
+  /** Fired before each attempt so a streaming UI can clear its pane. */
+  onAttemptStart?: () => void;
 }
 
 export interface GenerateJsonOptions<T> extends GenerateOptions {
@@ -812,6 +838,7 @@ async function runAiChain<T>(
     }
 
     let result: GeminiCallResult;
+    options.onAttemptStart?.();
     const callStartedAt = Date.now();
     attemptsMade++;
     try {
@@ -828,6 +855,7 @@ async function runAiChain<T>(
             ? Math.min(options.maxOutputTokens, 4_096)
             : options.maxOutputTokens,
           format: options.format,
+          onChunk: options.onChunk,
           signal: new AbortController().signal,
         },
         timeoutMs,

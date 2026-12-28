@@ -92,7 +92,7 @@ export function createOpenRouterClient(
   fetchFn: FetchFn = fetch,
 ): GeminiClient {
   return {
-    async generate({ model, systemInstruction, prompt, maxOutputTokens, format, signal }) {
+    async generate({ model, systemInstruction, prompt, maxOutputTokens, format, signal, onChunk }) {
       const post = (withExtras: boolean) =>
         fetchFn("https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
@@ -177,7 +177,7 @@ export function createOpenRouterClient(
         if (!choice) return;
         if (choice.finish_reason) finishReason = choice.finish_reason;
         const delta = choice.delta ?? choice.message;
-        if (delta?.content) text += delta.content;
+        if (delta?.content) { text += delta.content; onChunk?.(delta.content); }
         reasoningChars +=
           (delta?.reasoning?.length ?? 0) +
           (delta?.reasoning_content?.length ?? 0);

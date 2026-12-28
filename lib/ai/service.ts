@@ -57,12 +57,15 @@ export function aiFailureResponse(error: unknown) {
 export const MAX_AI_BODY_BYTES = 65_536;
 
 /** Parse a JSON body with a size cap; null when invalid or oversized. */
-export async function parseAiBody(request: Request): Promise<unknown> {
+export async function parseAiBody(
+  request: Request,
+  maxBytes: number = MAX_AI_BODY_BYTES,
+): Promise<unknown> {
   const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > MAX_AI_BODY_BYTES) return null;
+  if (length > maxBytes) return null;
   try {
     const text = await request.text();
-    if (text.length > MAX_AI_BODY_BYTES) return null;
+    if (text.length > maxBytes) return null;
     return JSON.parse(text) as unknown;
   } catch {
     return null;
@@ -76,6 +79,7 @@ export async function parseAiBody(request: Request): Promise<unknown> {
  */
 export async function requireAiContext(
   projectId: unknown,
+  options: { skipCooldown?: boolean } = {},
 ): Promise<{ ok: true; ctx: AiContext } | { ok: false; response: NextResponse }> {
   const parsedId = projectIdSchema.safeParse(projectId);
   if (!parsedId.success)
@@ -99,7 +103,7 @@ export async function requireAiContext(
       response: aiErrorResponse(401, "Please sign in again to continue."),
     };
 
-  const waitMs = checkAiCooldown(user.id);
+  const waitMs = options.skipCooldown ? 0 : checkAiCooldown(user.id);
   if (waitMs > 0)
     return {
       ok: false,

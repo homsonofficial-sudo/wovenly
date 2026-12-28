@@ -87,6 +87,17 @@ README (Gemini: 8 files / 32,000), and edits return at most 3
 changed files / ~12,000 characters. Plans are already small and
 use the same prompt for every model.
 
+Even compact, a whole site can exceed the 60s route limit at
+54 tok/s, so a **strict Nemotron generation runs file by file**:
+`POST /api/ai/generate-file` streams one file at a time
+(index.html → src/main.tsx → src/App.tsx ~6k chars →
+src/styles.css ~4k; package.json is templated) to a live code
+pane in the project panel, each request well under the limit.
+Completed files are kept in the browser, so a failure resumes
+from the failed file; `POST /api/ai/generate-complete` then
+re-validates the whole set and persists files + version exactly
+like single-shot generation. Gemini/Auto keep single-shot.
+
 **Removed (2026-12-28):** the direct NVIDIA NIM integration
 (`integrate.api.nvidia.com`) and the earlier OpenRouter free
 models (Flint/GLM) — Nemotron via NIM never completed a request

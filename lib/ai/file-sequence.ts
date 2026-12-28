@@ -1,0 +1,273 @@
+import type { WebsitePlan } from "@/lib/validations/plan";
+import type { ModelChoiceId } from "./models";
+
+/**
+ * File-by-file streaming generation (client-safe, pure).
+ *
+ * Slow free models (Nemotron Super ~54 tok/s) cannot emit a whole
+ * site inside Vercel's 60s route limit, so generation is split:
+ * one request per file, each streaming tokens to the browser live,
+ * each comfortably under the limit. The client orchestrates the
+ * sequence and keeps completed files, so a mid-sequence failure
+ * resumes from the failed file instead of starting over.
+ * package.json is templated, never AI-generated.
+ */
+
+export interface SequenceFile {
+  path: string;
+  /** Hard prompt budget for this file's content. */
+  maxChars: number;
+  /** Output-token ceiling for the per-file request. */
+  maxOutputTokens: number;
+  /** Templated locally; no AI request. */
+  templated?: boolean;
+  instruction: string;
+}
+
+export const FILE_SEQUENCE: readonly SequenceFile[] = [
+  {
+    path: "index.html",
+    maxChars: 1_200,
+    maxOutputTokens: 600,
+    instruction:
+      'HTML shell only: <!doctype html>, <title> = site name, meta viewport + description, <div id="root"></div>, <script type="module" src="/src/main.tsx"></script>. No inline styles or scripts.',
+  },
+  {
+    path: "src/main.tsx",
+    maxChars: 600,
+    maxOutputTokens: 300,
+    instruction:
+      'Entry point: import "./styles.css", render <App /> from "./App" into #root with ReactDOM.createRoot, wrapped in React.StrictMode. Nothing else.',
+  },
+  {
+    path: "src/App.tsx",
+    maxChars: 6_000,
+    maxOutputTokens: 2_600,
+    instruction:
+      "The whole site in one component file: every planned section with real specific copy, sticky header with anchor nav + mobile menu, 1-2 simple React-state interactions (tabs/accordion/form success state). Icons from lucide-react only. Class names must match the stylesheet you will write next (semantic kebab-case). TypeScript strict-safe, no unused imports, no external images.",
+  },
+  {
+    path: "src/styles.css",
+    maxChars: 4_000,
+    maxOutputTokens: 1_800,
+    instruction:
+      "Plain CSS for the App.tsx class names already written: CSS variables from the plan palette, concise grouped selectors, no comments, responsive mobile-first media queries, hover/focus states, smooth scroll. Google Fonts @import allowed. No Tailwind or frameworks.",
+  },
+  {
+    path: "package.json",
+    maxChars: 600,
+    maxOutputTokens: 0,
+    templated: true,
+    instruction: "Templated by Wovenly (react, react-dom, lucide-react only).",
+  },
+] as const;
+
+export function sequenceFile(path: string): SequenceFile | undefined {
+  return FILE_SEQUENCE.find((f) => f.path === path);
+}
+
+/** Only Nemotron uses file-by-file; Gemini/Auto stay single-shot. */
+export function usesFileByFile(choice: ModelChoiceId): boolean {
+  return choice === "nemotron-super";
+}
+
+export function templatedPackageJson(siteName: string): string {
+  const name =
+    siteName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "wovenly-site";
+  return (
+    JSON.stringify(
+      {
+        name,
+        private: true,
+        version: "1.0.0",
+        type: "module",
+        scripts: { dev: "vite", build: "vite build", preview: "vite preview" },
+        dependencies: {
+          react: "^19.0.0",
+          "react-dom": "^19.0.0",
+          "lucide-react": "^0.469.0",
+        },
+      },
+      null,
+      2,
+    ) + "\n"
+  );
+}
+
+/* ---------------- client sequence state (pure) ---------------- */
+
+export interface CompletedFile {
+  path: string;
+  content: string;
+}
+
+export interface SequenceState {
+  completed: CompletedFile[];
+  /** Path currently streaming, or null between files / when done. */
+  currentPath: string | null;
+  /** Live streamed text for currentPath. */
+  streamingText: string;
+  /** Path that failed (resumable), or null. */
+  failedPath: string | null;
+  error: string | null;
+}
+
+export const initialSequenceState: SequenceState = {
+  completed: [],
+  currentPath: null,
+  streamingText: "",
+  failedPath: null,
+  error: null,
+};
+
+/** Files not yet completed, in sequence order (resume point first). */
+export function remainingFiles(state: SequenceState): SequenceFile[] {
+  const done = new Set(state.completed.map((f) => f.path));
+  return FILE_SEQUENCE.filter((f) => !done.has(f.path));
+}
+
+export function isSequenceComplete(state: SequenceState): boolean {
+  return remainingFiles(state).length === 0;
+}
+
+export function sequenceStartFile(
+  state: SequenceState,
+  path: string,
+): SequenceState {
+  return { ...state, currentPath: path, streamingText: "", failedPath: null, error: null };
+}
+
+export function sequenceAppendChunk(
+  state: SequenceState,
+  text: string,
+): SequenceState {
+  return { ...state, streamingText: state.streamingText + text };
+}
+
+/** A retry/fallback attempt restarted: clear the live pane. */
+export function sequenceResetStream(state: SequenceState): SequenceState {
+  return { ...state, streamingText: "" };
+}
+
+export function sequenceCompleteFile(
+  state: SequenceState,
+  file: CompletedFile,
+): SequenceState {
+  return {
+    ...state,
+    completed: [
+      ...state.completed.filter((f) => f.path !== file.path),
+      file,
+    ],
+    currentPath: null,
+    streamingText: "",
+    failedPath: null,
+    error: null,
+  };
+}
+
+export function sequenceFailFile(
+  state: SequenceState,
+  path: string,
+  error: string,
+): SequenceState {
+  // Completed files are kept so retry resumes from `path`.
+  return { ...state, currentPath: null, failedPath: path, error };
+}
+
+/** One-line summary of a completed file, sent as context to later files. */
+export function summarizeFile(file: CompletedFile): string {
+  if (file.path === "src/App.tsx") {
+    const classes = [
+      ...new Set(
+        [...file.content.matchAll(/className="([^"]+)"/g)].flatMap((m) =>
+          m[1].split(/\s+/),
+        ),
+      ),
+    ].slice(0, 60);
+    return `App.tsx written (${file.content.length} chars). CSS class names used: ${classes.join(", ")}`;
+  }
+  return `${file.path} written (${file.content.length} chars).`;
+}
+
+/* ---------------- SSE parsing (pure) ---------------- */
+
+export type GenerateFileEvent =
+  | { type: "chunk"; text: string }
+  | { type: "reset" }
+  | {
+      type: "done";
+      file: CompletedFile;
+      model: string;
+      fallbackNotice: string | null;
+    }
+  | { type: "error"; error: string };
+
+/** Parse complete SSE `data:` lines from a buffer; returns the rest. */
+export function parseSseBuffer(buffer: string): {
+  events: GenerateFileEvent[];
+  rest: string;
+} {
+  const events: GenerateFileEvent[] = [];
+  let rest = buffer;
+  let idx = rest.indexOf("\n\n");
+  while (idx >= 0) {
+    const block = rest.slice(0, idx);
+    rest = rest.slice(idx + 2);
+    for (const line of block.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      try {
+        events.push(JSON.parse(trimmed.slice(5).trim()) as GenerateFileEvent);
+      } catch {
+        // ignore keep-alive / malformed lines
+      }
+    }
+    idx = rest.indexOf("\n\n");
+  }
+  return { events, rest };
+}
+
+/* ---------------- per-file prompts ---------------- */
+
+export function singleFileSystemPrompt(file: SequenceFile): string {
+  return `You are Wovenly's website generator, writing ONE file of a React + TypeScript website: ${file.path}.
+
+Respond with ONLY the raw content of ${file.path} — no markdown fences, no commentary, no SUMMARY line, no ===FILE=== markers. The first character of your response is the first character of the file.
+
+File requirements: ${file.instruction}
+HARD SIZE BUDGET: under ${file.maxChars.toLocaleString("en-US")} characters. Be concise; if something must give, shorten copy/CSS before dropping a planned section.
+Rules: real specific copy from the brief/plan, never lorem ipsum; front-end only (forms get a success state, no backend promises); dependencies only react, react-dom, lucide-react.`;
+}
+
+export function singleFileUserPrompt(input: {
+  file: SequenceFile;
+  name: string;
+  description: string | null;
+  prompt: string;
+  plan: WebsitePlan;
+  previousFiles?: Array<{ path: string; summary: string }>;
+  /** Full content of App.tsx when writing styles.css (class-name match). */
+  appContent?: string;
+}): string {
+  const previous = input.previousFiles?.length
+    ? `Already written:\n${input.previousFiles.map((f) => `- ${f.summary}`).join("\n")}`
+    : null;
+  return [
+    `Project name: ${input.name}`,
+    input.description ? `Description: ${input.description}` : null,
+    `Original brief: ${input.prompt}`,
+    `Approved plan (JSON):\n${JSON.stringify(input.plan)}`,
+    previous,
+    input.appContent
+      ? `src/App.tsx (style exactly these class names):\n${input.appContent.slice(0, 6_500)}`
+      : null,
+    `Write ${input.file.path} now — raw file content only, under ${input.file.maxChars.toLocaleString("en-US")} characters.`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
