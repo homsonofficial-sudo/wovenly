@@ -229,7 +229,7 @@ export function Workspace({
       customSetup={{ entry: SANDPACK_ENTRY, dependencies }}
       options={{ autorun: true, recompileMode: "delayed", recompileDelay: 600 }}
     >
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-full min-h-0 flex-1 flex-col">
         {/* Header */}
         <div className="flex flex-wrap items-center gap-3 border-b border-border bg-panel px-4 py-3">
           <Link
@@ -295,7 +295,7 @@ export function Workspace({
         </div>
 
         {/* Panels */}
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[220px_minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[220px_minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
           {/* File tree */}
           <nav
             aria-label="Project files"
