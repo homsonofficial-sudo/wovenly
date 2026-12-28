@@ -1,18 +1,24 @@
-import type { GeminiCallResult, GeminiClient } from "./gemini";
+import type { AiFormat, GeminiCallResult, GeminiClient } from "./gemini";
+import {
+  NVIDIA_MODEL_ID_BY_CHOICE,
+  type NvidiaChoiceId,
+} from "./models";
 
 /**
  * Server-only NVIDIA NIM client — direct to NVIDIA's official
- * hosted endpoint, one free model:
- * nvidia/nemotron-3.5-super-vl-120b-a12b (Nemotron 3.5 Super VL,
- * build.nvidia.com). Third step in Auto mode (short slot) and a
- * strict picker choice (long attempt, file-by-file streaming
- * generation).
+ * hosted endpoint, free models from build.nvidia.com: GLM 5.3
+ * Flash, MiniMax M3.1 Flash, Laguna XS 2.1, Kimi K3.1 Pro and
+ * Nemotron 3.5 Super VL. Nemotron is the third step in Auto mode
+ * (short slot); every NVIDIA model is also a strict picker choice
+ * (long attempt, file-by-file streaming generation). The client
+ * takes the per-choice model id from the chain step, so one
+ * NVIDIA_API_KEY serves all of them.
  *
  * NVIDIA_API_KEY is read from env by the caller and passed in
  * here; it is never sent to the browser, logged, or included in
- * errors. NVIDIA_MODEL can override the model without a code
- * change. Exactly one model is ever requested, so strict choice
- * and Auto diagnostics stay honest.
+ * errors. NVIDIA_MODEL can override the Nemotron model without a
+ * code change. Exactly one model is ever requested per call, so
+ * strict choice and Auto diagnostics stay honest.
  *
  * Requests STREAM (stream: true) per NVIDIA's official sample:
  * slow free endpoints answer incrementally, streaming lets the
@@ -31,6 +37,49 @@ export function nvidiaModel(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return env.NVIDIA_MODEL?.trim() || NVIDIA_DEFAULT_MODEL;
+}
+
+/**
+ * NIM model id for a picker choice. Nemotron keeps its
+ * NVIDIA_MODEL env override; the other choices always use their
+ * catalog id so a stale override can never silently swap them.
+ */
+export function nvidiaModelForChoice(
+  choice: NvidiaChoiceId,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (choice === "nemotron-super") return nvidiaModel(env);
+  return NVIDIA_MODEL_ID_BY_CHOICE[choice];
+}
+
+/**
+ * Optional request extras per model. GLM/Kimi are reasoning models
+ * whose default effort can eat the whole route deadline, so ask
+ * for low reasoning effort; Nemotron keeps thinking on with a
+ * small reasoning_budget (thinking-off returned empty content,
+ * uncapped thinking timed out — observed live 2026-12-28). Any
+ * model rejecting these extras gets one bare retry (see client),
+ * so unsupported fields can never hard-fail a request.
+ */
+export function nvidiaRequestExtras(
+  model: string,
+  format: AiFormat,
+): Record<string, unknown> {
+  const lowReasoning =
+    model.startsWith("z-ai/glm-") || model.startsWith("moonshotai/kimi-");
+  return {
+    stream_options: { include_usage: true },
+    chat_template_kwargs: { enable_thinking: true },
+    ...(lowReasoning
+      ? { reasoning_effort: "low", reasoning_budget: 512 }
+      : model.startsWith("nvidia/nemotron-")
+        ? { reasoning_budget: 512 }
+        : {}),
+    // JSON mode only for planning; generation is plain text in a
+    // delimiter file format — forcing json_object there breaks
+    // multi-file code output.
+    ...(format === "json" ? { response_format: { type: "json_object" } } : {}),
+  };
 }
 
 export function isNvidiaConfigured(
@@ -118,19 +167,7 @@ export function createNvidiaClient(
             temperature: 0.7,
             top_p: 0.95,
             stream: true,
-            ...(withExtras
-              ? {
-                  stream_options: { include_usage: true },
-                  chat_template_kwargs: { enable_thinking: true },
-                  reasoning_budget: 512,
-                  // JSON mode only for planning; generation is plain
-                  // text in a delimiter file format — forcing
-                  // json_object there breaks multi-file code output.
-                  ...(format === "json"
-                    ? { response_format: { type: "json_object" } }
-                    : {}),
-                }
-              : {}),
+            ...(withExtras ? nvidiaRequestExtras(model, format) : {}),
           }),
           signal,
         });

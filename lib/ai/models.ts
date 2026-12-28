@@ -19,8 +19,43 @@ export const MODEL_CHOICE_IDS = [
   "auto",
   "gemini-flash",
   "gemini-flash-lite",
+  "glm-flash",
+  "minimax-flash",
+  "laguna-xs",
+  "kimi-k3",
   "nemotron-super",
 ] as const;
+
+/** Picker choices served by NVIDIA NIM (one NVIDIA_API_KEY for all). */
+export const NVIDIA_CHOICE_IDS = [
+  "glm-flash",
+  "minimax-flash",
+  "laguna-xs",
+  "kimi-k3",
+  "nemotron-super",
+] as const;
+
+export type NvidiaChoiceId = (typeof NVIDIA_CHOICE_IDS)[number];
+
+export function isNvidiaChoice(
+  id: ModelChoiceId,
+): id is NvidiaChoiceId {
+  return (NVIDIA_CHOICE_IDS as readonly string[]).includes(id);
+}
+
+/**
+ * NVIDIA NIM model id per picker choice (free hosted endpoints on
+ * build.nvidia.com; ids are public catalog names, not secrets).
+ * Nemotron can still be overridden with NVIDIA_MODEL (see
+ * nvidiaModelForChoice in lib/ai/nvidia.ts).
+ */
+export const NVIDIA_MODEL_ID_BY_CHOICE: Record<NvidiaChoiceId, string> = {
+  "glm-flash": "z-ai/glm-5.3-flash",
+  "minimax-flash": "minimaxai/minimax-m3.1-flash",
+  "laguna-xs": "poolside/laguna-xs-2.1",
+  "kimi-k3": "moonshotai/kimi-k3.1-pro",
+  "nemotron-super": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+};
 
 export type ModelChoiceId = (typeof MODEL_CHOICE_IDS)[number];
 
@@ -49,6 +84,30 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
     id: "gemini-flash-lite",
     label: "Gemini 3.5 Flash-Lite",
     description: "Fast, with a much larger free daily quota (~500/day).",
+  },
+  {
+    id: "glm-flash",
+    label: "GLM 5.3 Flash (free)",
+    description:
+      "Recommended fast coding model via NVIDIA NIM — strong at web development and quicker than Nemotron.",
+  },
+  {
+    id: "minimax-flash",
+    label: "MiniMax M3.1 Flash (free)",
+    description:
+      "Recommended fast coding model via NVIDIA NIM — quick, capable code generation.",
+  },
+  {
+    id: "laguna-xs",
+    label: "Laguna XS 2.1 (free)",
+    description:
+      "Fast coding specialist via NVIDIA NIM — small and quick, good for rapid site builds.",
+  },
+  {
+    id: "kimi-k3",
+    label: "Kimi K3.1 Pro (free)",
+    description:
+      "Highest-quality coding model via NVIDIA NIM, but the slowest — best when quality matters more than speed.",
   },
   {
     id: "nemotron-super",
@@ -89,16 +148,16 @@ export function modelLabel(id: ModelChoiceId): string {
 
 /**
  * Whether a concrete model needs the compact generation profile.
- * Nemotron Super streams at roughly 54 tok/s on the free NVIDIA
- * endpoint, so a full-size (32k-char) generation cannot finish
- * inside the route deadline; it gets a smaller prompt budget
- * (fewer files, ~10k chars, concise CSS, no README). Gemini models
- * are fast enough for the full profile. Applied per chain step, so
- * it covers both a strict Nemotron choice and Auto reaching the
- * NVIDIA step.
+ * NVIDIA NIM free endpoints stream slowly (Nemotron Super ~54
+ * tok/s), so a full-size (32k-char) generation cannot finish
+ * inside the route deadline; NVIDIA choices get a smaller prompt
+ * budget (fewer files, ~10k chars, concise CSS, no README).
+ * Gemini models are fast enough for the full profile. Applied per
+ * chain step, so it covers strict NVIDIA choices and Auto reaching
+ * the NVIDIA step.
  */
 export function usesCompactProfile(id: ConcreteModelId): boolean {
-  return id === "nemotron-super";
+  return isNvidiaChoice(id);
 }
 
 /**
@@ -115,9 +174,9 @@ export function orderedModelIds(
 
 /**
  * Whether the API key for a choice is present in env: Gemini models
- * need GEMINI_API_KEY, Nemotron Super needs NVIDIA_API_KEY, and
- * Auto works with either. Server-side only in practice (env never
- * reaches the browser), but pure for tests.
+ * need GEMINI_API_KEY, every NVIDIA NIM choice shares the one
+ * NVIDIA_API_KEY, and Auto works with either. Server-side only in
+ * practice (env never reaches the browser), but pure for tests.
  */
 export function isModelConfigured(
   id: ModelChoiceId,
@@ -126,7 +185,7 @@ export function isModelConfigured(
   const gemini = Boolean(env.GEMINI_API_KEY?.trim());
   const nvidia = Boolean(env.NVIDIA_API_KEY?.trim());
   if (id === "auto") return gemini || nvidia;
-  if (id === "nemotron-super") return nvidia;
+  if (isNvidiaChoice(id)) return nvidia;
   return gemini;
 }
 

@@ -5,6 +5,8 @@ import {
   createNvidiaClient,
   isNvidiaConfigured,
   nvidiaModel,
+  nvidiaModelForChoice,
+  nvidiaRequestExtras,
   stripThinkBlocks,
 } from "./nvidia";
 
@@ -40,6 +42,48 @@ describe("nvidiaModel / isNvidiaConfigured", () => {
     );
     expect(isNvidiaConfigured({})).toBe(false);
     expect(isNvidiaConfigured({ NVIDIA_API_KEY: " k " })).toBe(true);
+  });
+});
+
+describe("nvidiaModelForChoice / nvidiaRequestExtras", () => {
+  it("maps each choice to its catalog id; NVIDIA_MODEL only overrides Nemotron", () => {
+    expect(nvidiaModelForChoice("glm-flash", {})).toBe("z-ai/glm-5.3-flash");
+    expect(nvidiaModelForChoice("minimax-flash", {})).toBe(
+      "minimaxai/minimax-m3.1-flash",
+    );
+    expect(nvidiaModelForChoice("laguna-xs", {})).toBe(
+      "poolside/laguna-xs-2.1",
+    );
+    expect(nvidiaModelForChoice("kimi-k3", {})).toBe(
+      "moonshotai/kimi-k3.1-pro",
+    );
+    expect(
+      nvidiaModelForChoice("glm-flash", { NVIDIA_MODEL: "x/y" }),
+    ).toBe("z-ai/glm-5.3-flash");
+    expect(
+      nvidiaModelForChoice("nemotron-super", { NVIDIA_MODEL: "x/y" }),
+    ).toBe("x/y");
+  });
+
+  it("asks GLM/Kimi for low reasoning; Nemotron keeps its budget", () => {
+    expect(nvidiaRequestExtras("z-ai/glm-5.3-flash", "text")).toMatchObject({
+      reasoning_effort: "low",
+    });
+    expect(
+      nvidiaRequestExtras("moonshotai/kimi-k3.1-pro", "text"),
+    ).toMatchObject({ reasoning_effort: "low" });
+    const nemotron = nvidiaRequestExtras(
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "json",
+    );
+    expect(nemotron).toMatchObject({
+      reasoning_budget: 512,
+      response_format: { type: "json_object" },
+    });
+    expect(nemotron).not.toHaveProperty("reasoning_effort");
+    expect(
+      nvidiaRequestExtras("poolside/laguna-xs-2.1", "text"),
+    ).not.toHaveProperty("response_format");
   });
 });
 

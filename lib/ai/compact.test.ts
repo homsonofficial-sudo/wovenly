@@ -37,8 +37,12 @@ const ALL_ENV = {
 };
 
 describe("compact profile selection", () => {
-  it("only Nemotron Super is compact; Gemini keeps the full profile", () => {
+  it("NVIDIA models are compact; Gemini keeps the full profile", () => {
     expect(usesCompactProfile("nemotron-super")).toBe(true);
+    expect(usesCompactProfile("glm-flash")).toBe(true);
+    expect(usesCompactProfile("minimax-flash")).toBe(true);
+    expect(usesCompactProfile("laguna-xs")).toBe(true);
+    expect(usesCompactProfile("kimi-k3")).toBe(true);
     expect(usesCompactProfile("gemini-flash")).toBe(false);
     expect(usesCompactProfile("gemini-flash-lite")).toBe(false);
   });

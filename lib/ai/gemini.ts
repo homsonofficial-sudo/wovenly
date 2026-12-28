@@ -2,7 +2,9 @@ import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import {
   DEFAULT_MODEL_CHOICE,
+  NVIDIA_CHOICE_IDS,
   fallbackNotice,
+  isNvidiaChoice,
   modelLabel,
   orderedModelIds,
   usesCompactProfile,
@@ -12,7 +14,7 @@ import {
 import {
   createNvidiaClient,
   isNvidiaConfigured,
-  nvidiaModel,
+  nvidiaModelForChoice,
 } from "./nvidia";
 
 /**
@@ -25,13 +27,15 @@ import {
  * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron 3.5
  * Super VL free via NVIDIA NIM (NVIDIA_MODEL, default
  * nvidia/nemotron-3.5-super-vl-120b-a12b; short Auto slot, only when
- * NVIDIA_API_KEY is configured).
+ * NVIDIA_API_KEY is configured). GLM 5.3 Flash, MiniMax M3.1
+ * Flash, Laguna XS 2.1 and Kimi K3.1 Pro are strict-only NVIDIA
+ * picker choices on the same key (not in the Auto chain).
  * Auto: quota/overload/timeout advances the chain; invalid output
  * gets one repair retry per model. A specific user choice is
  * strict: only that model, never another model. Its first attempt
  * gets nearly the whole deadline; only fast failures retry, up to 3
  * attempts total (repair retries count as attempts).
- * Slow steps (Nemotron Super) use the compact prompt profile via
+ * Slow steps (NVIDIA NIM models) use the compact prompt profile via
  * buildPrompt; Gemini steps use the full profile.
  * Planning uses JSON (generateJson); website generation uses plain
  * text in a delimiter file format (generateText + lib/ai/parse-files)
@@ -713,22 +717,26 @@ async function runAiChain<T>(
     });
   }
   if (nvidiaAvailable) {
-    available.push({
-      choiceId: "nemotron-super",
-      model: nvidiaModel(env),
-      timeoutMs: timeouts.nvidiaMs,
-      client:
-        options.nvidiaClient ?? createNvidiaClient(nvidiaKey),
-    });
+    const nvidiaClient =
+      options.nvidiaClient ?? createNvidiaClient(nvidiaKey);
+    // Every NVIDIA picker choice is available as a strict step on
+    // the one key; Auto only ever reaches Nemotron (default order).
+    for (const choiceId of NVIDIA_CHOICE_IDS) {
+      available.push({
+        choiceId,
+        model: nvidiaModelForChoice(choiceId, env),
+        timeoutMs: timeouts.nvidiaMs,
+        client: nvidiaClient,
+      });
+    }
   }
   if (
     modelChoice !== "auto" &&
     !available.some((step) => step.choiceId === modelChoice)
   ) {
-    const missing =
-      modelChoice === "nemotron-super"
-        ? "the NVIDIA API key is missing"
-        : "the Gemini API key is missing";
+    const missing = isNvidiaChoice(modelChoice)
+      ? "the NVIDIA API key is missing"
+      : "the Gemini API key is missing";
     throw new AiError(
       "not_configured",
       `${modelLabel(modelChoice)} isn't configured on the server yet — ${missing} (see docs/03-gemini-setup.md). Pick Auto or another model.`,

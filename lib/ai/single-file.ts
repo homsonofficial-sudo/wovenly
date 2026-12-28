@@ -6,6 +6,7 @@ import {
   type GeneratedFile,
 } from "./files";
 import { syntaxProblem, syntaxProblemForFiles } from "./syntax-check";
+import { modelChoiceSchema } from "./models";
 import {
   appendContinuation,
   sequenceFile,
@@ -132,7 +133,7 @@ export function specificFileError(path: string, problem: string): string {
 
 export const generateFileBodySchema = z.object({
   projectId: z.string(),
-  model: z.enum(["auto", "gemini-flash", "gemini-flash-lite", "nemotron-super"]).optional(),
+  model: modelChoiceSchema.optional(),
   filePath: z.string().max(200),
   previousFiles: z
     .array(
@@ -158,7 +159,7 @@ export const generateFileBodySchema = z.object({
 
 export const generateCompleteBodySchema = z.object({
   projectId: z.string(),
-  model: z.enum(["auto", "gemini-flash", "gemini-flash-lite", "nemotron-super"]).optional(),
+  model: modelChoiceSchema.optional(),
   summary: z.string().trim().min(1).max(600).optional(),
   files: z
     .array(z.object({ path: z.string(), content: z.string() }))

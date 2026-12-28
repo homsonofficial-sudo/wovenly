@@ -1,5 +1,5 @@
 import type { WebsitePlan } from "@/lib/validations/plan";
-import type { ModelChoiceId } from "./models";
+import { isNvidiaChoice, type ModelChoiceId } from "./models";
 
 /**
  * File-by-file streaming generation (client-safe, pure).
@@ -68,9 +68,12 @@ export function sequenceFile(path: string): SequenceFile | undefined {
   return FILE_SEQUENCE.find((f) => f.path === path);
 }
 
-/** Only Nemotron uses file-by-file; Gemini/Auto stay single-shot. */
+/**
+ * NVIDIA NIM choices generate file by file (slow free endpoints,
+ * strict + auto-resume); Gemini/Auto stay single-shot.
+ */
 export function usesFileByFile(choice: ModelChoiceId): boolean {
-  return choice === "nemotron-super";
+  return isNvidiaChoice(choice);
 }
 
 function escapeHtml(text: string): string {

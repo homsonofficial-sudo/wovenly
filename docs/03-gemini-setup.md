@@ -57,49 +57,64 @@ returning errors, check the current free models in AI Studio and update
 `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` in Vercel — no code change
 needed.
 
-## 3a. NVIDIA NIM — Nemotron 3.5 Super (free), optional
+## 3a. NVIDIA NIM — free coding models, optional
 
-The picker also offers **NVIDIA Nemotron 3.5 Super (free)**
-(`nvidia/nemotron-3.5-super-vl-120b-a12b`) direct from NVIDIA's
-official hosted NIM endpoint
+The picker also offers free models direct from NVIDIA's official
+hosted NIM endpoint
 (`https://integrate.api.nvidia.com/v1/chat/completions`, streaming,
-per NVIDIA's official sample). It is the third step in Auto mode
-(short 12s plan / 15s generation slot, only when configured) and a
-strict picker choice gets one long attempt like the Gemini models.
-To enable it, create a free API key at
+per NVIDIA's official sample), all on **one** `NVIDIA_API_KEY`
+(the key is account-level, not tied to one model):
+
+| Picker choice | NIM model id | Notes |
+| --- | --- | --- |
+| GLM 5.3 Flash (free) | `z-ai/glm-5.3-flash` | Recommended fast coding |
+| MiniMax M3.1 Flash (free) | `minimaxai/minimax-m3.1-flash` | Recommended fast coding |
+| Laguna XS 2.1 (free) | `poolside/laguna-xs-2.1` | Fast coding specialist |
+| Kimi K3.1 Pro (free) | `moonshotai/kimi-k3.1-pro` | Highest quality, slowest |
+| NVIDIA Nemotron 3.5 Super (free) | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Also Auto's third step |
+
+Nemotron is the third step in Auto mode (short 12s plan / 15s
+generation slot, only when configured); the other NVIDIA models
+are strict picker choices only. A strict choice gets one long
+attempt like the Gemini models and never switches. GLM/Kimi are
+asked for low reasoning effort so thinking does not eat the route
+deadline (models rejecting the extra fields get one bare retry).
+
+To enable them, create a free API key at
 [build.nvidia.com](https://build.nvidia.com) (NVIDIA Developer
-Program account; the key is account-level, not tied to one model)
-and add in Vercel (Production + Preview), then redeploy:
+Program account) and add in Vercel (Production + Preview), then
+redeploy:
 
 | Name | Value |
 | --- | --- |
 | `NVIDIA_API_KEY` | the key from build.nvidia.com |
-| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (optional override) |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (optional Nemotron-only override) |
 
 The free NIM endpoint is rate-limited and can be slow or return
 empty responses under load — Auto then reports the fallback
 honestly, and strict mode names the failure instead of switching.
-Without the key, the picker shows Nemotron as "not configured" and
-Auto runs Gemini-only.
+Without the key, the picker shows the NVIDIA models as "not
+configured" and Auto runs Gemini-only.
 
-Nemotron streams slowly, so whenever it serves a generation or
-edit — strict choice, or Auto reaching the NVIDIA step — Wovenly
-uses a **compact profile**: generation is capped at 5 files /
-~10,000 characters with concise CSS and no README (Gemini: 8 files
-/ 32,000), and edits return at most 3 changed files / ~12,000
-characters. Plans are already small and use the same prompt for
-every model.
+NVIDIA models stream slowly, so whenever one serves a generation
+or edit — strict choice, or Auto reaching the NVIDIA step —
+Wovenly uses a **compact profile**: generation is capped at 5
+files / ~10,000 characters with concise CSS and no README
+(Gemini: 8 files / 32,000), and edits return at most 3 changed
+files / ~12,000 characters. Plans are already small and use the
+same prompt for every model.
 
-Even compact, a whole site can exceed the 60s route limit at
-Nemotron's streaming speed, so a **strict Nemotron generation runs
-file by file**: `POST /api/ai/generate-file` streams one file at a
-time (index.html → src/main.tsx → src/App.tsx ~3.5k chars →
-src/styles.css ~2.5k; package.json is templated) to a live code
-pane in the project panel, each request well under the limit.
-Completed files are kept in the browser, so a failure resumes from
-the failed file; `POST /api/ai/generate-complete` then
-re-validates the whole set and persists files + version exactly
-like single-shot generation. Gemini/Auto keep single-shot.
+Even compact, a whole site can exceed the 60s route limit at NIM
+streaming speed, so a **strict NVIDIA generation runs file by
+file**: `POST /api/ai/generate-file` streams one file at a time
+(index.html, src/main.tsx and package.json are templated locally;
+the AI writes src/App.tsx and src/styles.css) to a live code pane
+in the project panel, each request well under the limit.
+Completed files and partials are stored in Supabase (mediator), a
+truncated file auto-continues from its partial (auto-resume, up
+to 10 attempts per file), and `POST /api/ai/generate-complete`
+then re-validates the whole set and persists files + version
+exactly like single-shot generation. Gemini/Auto keep single-shot.
 
 ## 4. Test it live
 

@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
-import { MODEL_OPTIONS, isModelConfigured } from "@/lib/ai/models";
-import { nvidiaModel } from "@/lib/ai/nvidia";
+import {
+  MODEL_OPTIONS,
+  isModelConfigured,
+  isNvidiaChoice,
+} from "@/lib/ai/models";
+import { nvidiaModel, nvidiaModelForChoice } from "@/lib/ai/nvidia";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +34,12 @@ export async function GET() {
     auto: null,
     "gemini-flash": geminiModel,
     "gemini-flash-lite": geminiFallbackModel,
-    "nemotron-super": nvidiaModel(env),
   };
+  for (const option of MODEL_OPTIONS) {
+    if (isNvidiaChoice(option.id)) {
+      modelNames[option.id] = nvidiaModelForChoice(option.id, env);
+    }
+  }
   return NextResponse.json({
     gemini: Boolean(env.GEMINI_API_KEY?.trim()),
     geminiModel,

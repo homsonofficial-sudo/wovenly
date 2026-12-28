@@ -80,8 +80,12 @@ describe("file sequence", () => {
     expect(FILE_SEQUENCE[3].maxChars).toBe(6_000);
   });
 
-  it("only Nemotron uses file-by-file", () => {
+  it("NVIDIA choices use file-by-file; Gemini/Auto do not", () => {
     expect(usesFileByFile("nemotron-super")).toBe(true);
+    expect(usesFileByFile("glm-flash")).toBe(true);
+    expect(usesFileByFile("minimax-flash")).toBe(true);
+    expect(usesFileByFile("laguna-xs")).toBe(true);
+    expect(usesFileByFile("kimi-k3")).toBe(true);
     expect(usesFileByFile("auto")).toBe(false);
     expect(usesFileByFile("gemini-flash-lite")).toBe(false);
   });

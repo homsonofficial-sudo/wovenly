@@ -41,6 +41,10 @@ const ALL_ENV = {
 const MODEL_BY_CHOICE: Record<ConcreteModelId, string> = {
   "gemini-flash": "gemini-3.8-flash",
   "gemini-flash-lite": "gemini-3.5-flash-lite",
+  "glm-flash": "z-ai/glm-5.3-flash",
+  "minimax-flash": "minimaxai/minimax-m3.1-flash",
+  "laguna-xs": "poolside/laguna-xs-2.1",
+  "kimi-k3": "moonshotai/kimi-k3.1-pro",
   "nemotron-super": "nvidia/nemotron-3.5-super-vl-120b-a12b",
 };
 
@@ -86,6 +90,16 @@ describe("model catalog", () => {
     expect(isModelConfigured("gemini-flash", ALL_ENV)).toBe(true);
     expect(isModelConfigured("gemini-flash-lite", {})).toBe(false);
     expect(isModelConfigured("nemotron-super", ALL_ENV)).toBe(true);
+    // Every NVIDIA choice shares the one NVIDIA_API_KEY.
+    for (const id of [
+      "glm-flash",
+      "minimax-flash",
+      "laguna-xs",
+      "kimi-k3",
+    ] as const) {
+      expect(isModelConfigured(id, ALL_ENV)).toBe(true);
+      expect(isModelConfigured(id, { GEMINI_API_KEY: "x" })).toBe(false);
+    }
     expect(
       isModelConfigured("nemotron-super", { GEMINI_API_KEY: "x" }),
     ).toBe(false);
@@ -342,6 +356,24 @@ describe("user-chosen model chain order", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("strict GLM choice calls only GLM 5.3 Flash via NVIDIA", async () => {
+    const calls: string[] = [];
+    const clients = recordingClients(calls, new Set());
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      modelChoice: "glm-flash",
+      env: ALL_ENV,
+      overloadRetryDelayMs: 0,
+      ...clients,
+    });
+    expect(calls).toEqual(["z-ai/glm-5.3-flash"]);
+    expect(result.actualModelChoice).toBe("glm-flash");
+    expect(result.usedFallback).toBe(false);
   });
 
   it("auto still falls back across models with a notice", async () => {

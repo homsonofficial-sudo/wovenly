@@ -33,7 +33,10 @@ error states when free-tier AI models are busy. The full plan is in
   else is preserved. If the preview ever breaks, **Fix with AI** sends
   the error for a minimal repair.
 - **Pick your AI model.** Auto, Gemini 3.8 Flash, Gemini 3.5
-  Flash-Lite, or NVIDIA Nemotron 3.5 Super (free, via NVIDIA NIM).
+  Flash-Lite, or free NVIDIA NIM coding models — GLM 5.3 Flash and
+  MiniMax M3.1 Flash (recommended fast coding), Laguna XS 2.1
+  (fast coding specialist), Kimi K3.1 Pro (highest quality,
+  slowest) and Nemotron 3.5 Super.
   Auto falls back Flash → Flash-Lite → Nemotron; picking a
   specific model uses only that model (one
   long attempt with nearly the full time budget; quick failures
@@ -116,7 +119,7 @@ Full audit: [`docs/05-security-audit.md`](docs/05-security-audit.md).
 | Language | TypeScript, strict mode |
 | UI | Tailwind CSS 4 + shadcn/ui, Geist + JetBrains Mono, Three.js hero |
 | Auth & database | Supabase Auth + Postgres, RLS on every table |
-| AI | `@google/genai` (Gemini Flash + Flash-Lite) + NVIDIA NIM Nemotron 3.5 Super free, server-side only |
+| AI | `@google/genai` (Gemini Flash + Flash-Lite) + NVIDIA NIM free models (GLM 5.3 Flash, MiniMax M3.1 Flash, Laguna XS 2.1, Kimi K3.1 Pro, Nemotron 3.5 Super), server-side only |
 | Code editing | Monaco Editor |
 | Preview | Sandpack (isolated iframe bundler) |
 | Validation | Zod everywhere AI or user input crosses a boundary |
