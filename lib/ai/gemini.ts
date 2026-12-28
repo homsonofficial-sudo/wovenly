@@ -80,6 +80,32 @@ export function isAiConfigured(
   return Boolean(env.GEMINI_API_KEY?.trim()) || isOpenRouterConfigured(env);
 }
 
+/**
+ * Extract text from a Gemini response. An empty response (safety block,
+ * MAX_TOKENS spent on thinking, overloaded model returning nothing) is
+ * thrown as a 503-style error so the chain treats it as retryable
+ * overload and advances to the next provider, instead of surfacing as
+ * invalid output. finishReason/blockReason are included for diagnosis.
+ */
+export function geminiResponseText(response: {
+  text?: string;
+  candidates?: Array<{ finishReason?: string }>;
+  promptFeedback?: { blockReason?: string };
+}): string {
+  const text = response.text ?? "";
+  if (text.trim()) return text;
+  const reason =
+    response.candidates?.[0]?.finishReason ??
+    response.promptFeedback?.blockReason ??
+    "unknown";
+  throw Object.assign(
+    new Error(
+      `Gemini returned an empty response (finishReason: ${sanitizeForLog(String(reason)).slice(0, 80)})`,
+    ),
+    { status: 503 },
+  );
+}
+
 export function createGeminiClient(apiKey: string): GeminiClient {
   const ai = new GoogleGenAI({ apiKey });
   return {
@@ -107,7 +133,7 @@ export function createGeminiClient(apiKey: string): GeminiClient {
         },
       });
       return {
-        text: response.text ?? "",
+        text: geminiResponseText(response),
         usage: {
           model,
           inputTokens: response.usageMetadata?.promptTokenCount ?? null,
@@ -206,18 +232,43 @@ function extractJson(text: string): unknown {
   }
 }
 
-// Timeout budget: routes cap at maxDuration=60s on Vercel, so the
-// timeout path through the whole chain must fit inside it —
-// 15s primary + 20s Gemini fallback + 20s OpenRouter = 55s worst case.
-// Primary gets the shortest leash: an overloaded free-tier model queues
-// for a long time before answering, so fail fast and fall back.
-const PRIMARY_TIMEOUT_MS = 15_000;
-const FALLBACK_TIMEOUT_MS = 20_000;
-const OPENROUTER_TIMEOUT_MS = 20_000;
+// Timeout budgets by format: routes cap at maxDuration=60s on Vercel,
+// so the timeout path through the whole chain must fit inside it.
+// Planning (json, small output): 15s primary + 20s Gemini fallback +
+// 20s OpenRouter = 55s worst case. Primary gets a short leash: an
+// overloaded free-tier model queues for a long time before answering,
+// so fail fast and fall back.
+// Generation (text, tens of thousands of chars of files): primary 10s
+// (fail fast when overloaded) + Flash-Lite 35s (the workhorse — it
+// needs real time to write the files; 20s was not enough live) +
+// OpenRouter 12s = 57s worst case.
+export interface TimeoutProfile {
+  primaryMs: number;
+  fallbackMs: number;
+  openRouterMs: number;
+  deadlineMs: number;
+}
+
+export function timeoutProfile(format: AiFormat): TimeoutProfile {
+  return format === "text"
+    ? {
+        primaryMs: 10_000,
+        fallbackMs: 35_000,
+        openRouterMs: 12_000,
+        deadlineMs: 57_000,
+      }
+    : {
+        primaryMs: 15_000,
+        fallbackMs: 20_000,
+        openRouterMs: 20_000,
+        deadlineMs: 55_000,
+      };
+}
+
 /** Hard cap on model calls per request (chain steps + repair retries). */
 const MAX_CALLS = 5;
-/** Overall deadline so repair retries can't push past the route limit. */
-const DEADLINE_MS = 55_000;
+/** A repair/advance retry needs at least this much deadline left. */
+const MIN_RETRY_REMAINING_MS = 5_000;
 
 async function callWithTimeout(
   client: GeminiClient,
@@ -326,6 +377,7 @@ async function runAiChain<T>(
   const geminiKey = env.GEMINI_API_KEY?.trim() ?? "";
   const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
   const { primary, fallback } = geminiModels(env);
+  const timeouts = timeoutProfile(options.format);
 
   const steps: ChainStep[] = [];
   if (options.client || geminiKey) {
@@ -333,14 +385,14 @@ async function runAiChain<T>(
     steps.push({
       provider: "gemini",
       model: primary,
-      timeoutMs: PRIMARY_TIMEOUT_MS,
+      timeoutMs: timeouts.primaryMs,
       client,
     });
     if (fallback !== primary) {
       steps.push({
         provider: "gemini",
         model: fallback,
-        timeoutMs: FALLBACK_TIMEOUT_MS,
+        timeoutMs: timeouts.fallbackMs,
         client,
       });
     }
@@ -349,7 +401,7 @@ async function runAiChain<T>(
     steps.push({
       provider: "openrouter",
       model: openRouterModel(env),
-      timeoutMs: OPENROUTER_TIMEOUT_MS,
+      timeoutMs: timeouts.openRouterMs,
       client: options.openRouterClient ?? createOpenRouterClient(openRouterKey),
     });
   }
@@ -372,7 +424,7 @@ async function runAiChain<T>(
     const step = steps[stepIndex];
     let timeoutMs = options.timeoutMs ?? step.timeoutMs;
     if (!options.timeoutMs) {
-      const remaining = DEADLINE_MS - (Date.now() - startedAt);
+      const remaining = timeouts.deadlineMs - (Date.now() - startedAt);
       if (remaining <= 1_000) {
         throw finalChainError(
           [...errors, Object.assign(new Error("deadline"), { name: "AbortError" })],
@@ -408,6 +460,24 @@ async function runAiChain<T>(
       throw finalChainError(errors, step.model, stepIndex + 1);
     }
 
+    if (!result.text.trim()) {
+      // Empty response (reasoning tokens ate the budget, safety block,
+      // overloaded free model): retryable, advance the chain rather
+      // than wasting a repair retry on nothing.
+      const emptyError = Object.assign(
+        new Error(`${step.model} returned an empty response`),
+        { status: 503 },
+      );
+      errors.push(emptyError);
+      if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
+        stepIndex++;
+        repairedOnStep = false;
+        prompt = options.prompt;
+        continue;
+      }
+      throw finalChainError(errors, step.model, stepIndex + 1);
+    }
+
     const validated = options.validate(result.text);
     if (validated.ok) {
       return {
@@ -420,12 +490,22 @@ async function runAiChain<T>(
     lastInvalidText = result.text;
     lastProblem = validated.problem;
 
-    if (!repairedOnStep && call < MAX_CALLS - 1) {
+    const retryRemainingMs =
+      timeouts.deadlineMs - (Date.now() - startedAt);
+    if (
+      !repairedOnStep &&
+      call < MAX_CALLS - 1 &&
+      retryRemainingMs > MIN_RETRY_REMAINING_MS
+    ) {
       repairedOnStep = true;
       prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
       continue;
     }
-    if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
+    if (
+      stepIndex < steps.length - 1 &&
+      call < MAX_CALLS - 1 &&
+      retryRemainingMs > MIN_RETRY_REMAINING_MS
+    ) {
       stepIndex++;
       repairedOnStep = false;
       prompt = options.prompt;

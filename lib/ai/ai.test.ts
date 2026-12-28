@@ -7,9 +7,12 @@ import {
 } from "./files";
 import {
   AiError,
+  geminiResponseText,
   generateJson,
+  isOverloadedError,
   isQuotaError,
   mapGeminiError,
+  timeoutProfile,
   type GeminiClient,
 } from "./gemini";
 import { createOpenRouterClient, openRouterModel } from "./openrouter";
@@ -415,5 +418,120 @@ describe("createOpenRouterClient", () => {
     ).rejects.toMatchObject({ status: 429, message: "rate limited" });
     expect(openRouterModel({})).toBe("openrouter/free");
     expect(openRouterModel({ OPENROUTER_MODEL: "x/y:free" })).toBe("x/y:free");
+  });
+});
+
+describe("timeout profiles by format", () => {
+  it("planning (json) keeps 15/20/20s inside the 60s route limit", () => {
+    const p = timeoutProfile("json");
+    expect(p).toEqual({
+      primaryMs: 15_000,
+      fallbackMs: 20_000,
+      openRouterMs: 20_000,
+      deadlineMs: 55_000,
+    });
+    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBeLessThan(60_000);
+  });
+  it("generation (text) gives Flash-Lite 35s, total worst case 57s", () => {
+    const p = timeoutProfile("text");
+    expect(p.primaryMs).toBe(10_000);
+    expect(p.fallbackMs).toBe(35_000);
+    expect(p.openRouterMs).toBe(12_000);
+    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBe(57_000);
+    expect(p.deadlineMs).toBe(57_000);
+  });
+});
+
+describe("empty AI responses are retryable", () => {
+  it("geminiResponseText throws 503 with finishReason on empty text", () => {
+    expect(geminiResponseText({ text: "hello" })).toBe("hello");
+    let caught: unknown;
+    try {
+      geminiResponseText({
+        text: "",
+        candidates: [{ finishReason: "MAX_TOKENS" }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toMatchObject({ status: 503 });
+    expect((caught as Error).message).toContain("empty response");
+    expect((caught as Error).message).toContain("MAX_TOKENS");
+    expect(isOverloadedError(caught)).toBe(true);
+  });
+
+  it("chain advances past an empty response instead of invalid_output", async () => {
+    const client = mockClient(async ({ model }) =>
+      model === "gemini-3.8-flash"
+        ? okResult("", model)
+        : okResult(JSON.stringify(validPlan), model),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client,
+      env: {},
+    });
+    expect(result.usage.model).toBe("gemini-3.5-flash-lite");
+    expect(client.generate).toHaveBeenCalledTimes(2);
+  });
+
+  it("OpenRouter empty content throws 503, reasoning is not content", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "vendor/reasoner:free",
+          choices: [
+            {
+              message: { content: null, reasoning: "thinking..." },
+              finish_reason: "length",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createOpenRouterClient("k", fetchFn as never);
+    await expect(
+      client.generate({
+        model: "openrouter/free",
+        systemInstruction: "s",
+        prompt: "p",
+        maxOutputTokens: 32768,
+        format: "text",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("empty response"),
+    });
+  });
+
+  it("OpenRouter caps max_tokens at 16000 and excludes reasoning", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "vendor/model:free",
+          choices: [{ message: { content: "SUMMARY: ok" } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createOpenRouterClient("k", fetchFn as never);
+    await client.generate({
+      model: "openrouter/free",
+      systemInstruction: "s",
+      prompt: "p",
+      maxOutputTokens: 32768,
+      format: "text",
+      signal: new AbortController().signal,
+    });
+    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(init.body as string);
+    expect(body.max_tokens).toBe(16_000);
+    expect(body.reasoning).toEqual({ exclude: true });
+    expect(body.response_format).toBeUndefined();
   });
 });

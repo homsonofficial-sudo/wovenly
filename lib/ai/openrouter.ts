@@ -23,7 +23,16 @@ export function isOpenRouterConfigured(
 
 interface OpenRouterResponse {
   model?: string;
-  choices?: Array<{ message?: { content?: string | null } }>;
+  choices?: Array<{
+    message?: {
+      content?: string | null;
+      // Reasoning models may return thinking here instead of content.
+      // Never used as content — only noted when content is empty.
+      reasoning?: string | null;
+      reasoning_content?: string | null;
+    };
+    finish_reason?: string | null;
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
   error?: { code?: number | string; message?: string };
 }
@@ -63,8 +72,13 @@ export function createOpenRouterClient(
               { role: "system", content: systemInstruction },
               { role: "user", content: prompt },
             ],
-            max_tokens: maxOutputTokens,
+            // Cap output tokens: free models often reject or return
+            // empty on very large max_tokens (generation asks 32768).
+            max_tokens: Math.min(maxOutputTokens, 16_000),
             temperature: 0.7,
+            // Keep reasoning tokens from eating the output budget on
+            // reasoning-capable free models; harmless if unsupported.
+            reasoning: { exclude: true },
             // JSON mode only for planning. Website generation is plain
             // text in a delimiter file format — forcing json_object
             // there is exactly what broke multi-file code output.
@@ -94,7 +108,20 @@ export function createOpenRouterClient(
         throw new OpenRouterError(status, message);
       }
 
-      const text = body?.choices?.[0]?.message?.content ?? "";
+      const message = body?.choices?.[0]?.message;
+      const text = message?.content ?? "";
+      if (!text.trim()) {
+        // Empty content (reasoning consumed the budget, model
+        // overloaded): 503 so the chain treats it as retryable
+        // overload, not invalid output. Reasoning text is NOT content.
+        throw new OpenRouterError(
+          503,
+          "OpenRouter returned an empty response" +
+            (body?.choices?.[0]?.finish_reason
+              ? ` (finish_reason: ${body.choices[0].finish_reason})`
+              : ""),
+        );
+      }
       const result: GeminiCallResult = {
         text,
         usage: {

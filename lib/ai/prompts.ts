@@ -68,7 +68,7 @@ Format rules (strict):
 
 File rules (strict):
 - Required files: index.html, src/main.tsx, src/App.tsx, src/styles.css, package.json, README.md.
-- You may add a few component files under src/components/ and assets under public/. Maximum 10 files total; keep each file focused. HARD SIZE BUDGET: total content of all files together must stay under 45,000 characters so the response is never truncated — write compact CSS (no excessive repetition), concise components, and do not pad copy.
+- You may add a few component files under src/components/ and assets under public/. Maximum 8 files total; keep each file focused. HARD SIZE BUDGET: total content of all files together must stay under 32,000 characters so the response is never truncated — write compact CSS (no excessive repetition), concise components, and do not pad copy.
 - Paths only under src/ or public/, plus the root files named above. No other paths.
 - package.json dependencies may ONLY be: react, react-dom, lucide-react.
 - Plain CSS in src/styles.css (imported by src/main.tsx). No Tailwind, no CSS frameworks, no external images or fonts from CDNs except a Google Fonts @import in CSS. Use CSS gradients and inline SVG for visuals. Icons from lucide-react.
