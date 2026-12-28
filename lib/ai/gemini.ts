@@ -608,7 +608,7 @@ async function runAiChain<T>(
   if (modelChoice !== "auto" && steps.length > 0) {
     // The user explicitly picked this model: give it a longer leash
     // than its fail-fast fallback slot (deadline still caps total).
-    const chosenFloorMs = options.format === "text" ? 25_000 : 18_000;
+    const chosenFloorMs = options.format === "text" ? 40_000 : 35_000;
     steps[0] = {
       ...steps[0],
       timeoutMs: Math.max(steps[0].timeoutMs, chosenFloorMs),
