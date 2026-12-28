@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { planSchema, parseStoredPlan } from "../validations/plan";
+import {
+  normalizePlanCandidate,
+  planSchema,
+  parseStoredPlan,
+} from "../validations/plan";
 import {
   generatedFilesSchema,
   isAllowedPath,
@@ -21,6 +25,7 @@ import {
   createNvidiaClient,
   isNvidiaConfigured,
   nvidiaModel,
+  stripThinkBlocks,
 } from "./nvidia";
 import {
   createOpenRouterClient,
@@ -1097,6 +1102,63 @@ describe("createNvidiaClient", () => {
     );
     const result = await gen(client, "text");
     expect(result.text).toBe("SUMMARY: ok");
+  });
+
+  it("stripThinkBlocks handles orphan closing and unclosed trailing tags", () => {
+    expect(stripThinkBlocks("reasoning fragment</think>{\"ok\":true}")).toBe(
+      '{"ok":true}',
+    );
+    expect(stripThinkBlocks("<think>cut off mid-thought")).toBe("");
+    expect(stripThinkBlocks("{\"ok\":true}<think>trailing")).toBe('{"ok":true}');
+  });
+
+  it("generateJson preprocess normalizes overlong plan fields and 3-digit hex", async () => {
+    const longPlan = {
+      ...validPlan,
+      siteName: "A".repeat(150),
+      sections: [
+        {
+          name: "Menu".repeat(25),
+          purpose: "P".repeat(350),
+          content: "C".repeat(700),
+        },
+        {
+          name: "Contact",
+          purpose: "Let visitors reach out",
+          content: "Hours and location details",
+        },
+      ],
+      design: {
+        ...validPlan.design,
+        colors: [
+          { name: "Cream".repeat(15), hex: "#fff", usage: "Background".repeat(15) },
+          { name: "Espresso", hex: "#231f20", usage: "Primary text" },
+        ],
+      },
+      features: ["F".repeat(200)],
+    };
+    const client = mockClient(async () => okResult(JSON.stringify(longPlan), "nvidia/test"));
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      preprocess: normalizePlanCandidate,
+      maxOutputTokens: 100,
+      nvidiaClient: client,
+      modelChoice: "nemotron-super",
+      env: { NVIDIA_API_KEY: "nv-key" },
+    });
+    expect(result.data.siteName).toHaveLength(120);
+    expect(result.data.sections[0].name).toHaveLength(80);
+    expect(result.data.sections[0].purpose).toHaveLength(300);
+    expect(result.data.sections[0].content).toHaveLength(600);
+    expect(result.data.design.colors[0].name).toHaveLength(40);
+    expect(result.data.design.colors[0].hex).toBe("#ffffff");
+    expect(result.data.design.colors[0].usage).toHaveLength(120);
+    expect(result.data.features[0]).toHaveLength(160);
+    expect(normalizePlanCandidate({ siteName: "" })).toStrictEqual({
+      siteName: "",
+    });
   });
 
   it("handles non-SSE application/json responses", async () => {

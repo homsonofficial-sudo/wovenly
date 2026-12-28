@@ -10,7 +10,7 @@ import {
   recordUsage,
   requireAiContext,
 } from "@/lib/ai/service";
-import { planSchema } from "@/lib/validations/plan";
+import { normalizePlanCandidate, planSchema } from "@/lib/validations/plan";
 import { modelChoiceSchema } from "@/lib/ai/models";
 import { isPromptDerivedName } from "@/lib/validations/project";
 
@@ -50,6 +50,7 @@ export async function POST(request: Request) {
         prompt: prompt.slice(0, 4000),
       }),
       schema: planSchema,
+      preprocess: normalizePlanCandidate,
       maxOutputTokens: 8192,
     });
 

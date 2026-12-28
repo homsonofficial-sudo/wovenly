@@ -416,6 +416,8 @@ export interface GenerateOptions {
 
 export interface GenerateJsonOptions<T> extends GenerateOptions {
   schema: z.ZodType<T>;
+  /** Optional safe normalization applied after JSON parsing and before schema validation. */
+  preprocess?: (value: unknown) => unknown;
 }
 
 export type ValidationResult<T> =
@@ -1037,7 +1039,10 @@ export async function generateJson<T>(
       } catch {
         return { ok: false, problem: "the response was not valid JSON" };
       }
-      const validated = options.schema.safeParse(parsed);
+      const candidate = options.preprocess
+        ? options.preprocess(parsed)
+        : parsed;
+      const validated = options.schema.safeParse(candidate);
       if (validated.success) return { ok: true, data: validated.data };
       return {
         ok: false,
