@@ -1,6 +1,11 @@
 import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import {
+  createNvidiaClient,
+  isNvidiaConfigured,
+  nvidiaModel,
+} from "./nvidia";
+import {
   createOpenRouterClient,
   isOpenRouterConfigured,
   openRouterModel,
@@ -13,10 +18,13 @@ import {
  * browser, logged, or included in error messages. Free-tier fallback
  * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
- * gemini-3.5-flash-lite, ~500 req/day) -> OpenRouter free models
- * (OPENROUTER_MODEL, default z-ai/glm-5.3:free with provider-side
- * free-model fallbacks, ~50 req/day) when
- * OPENROUTER_API_KEY is set. Quota/overload/timeout advances the chain.
+ * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron via NIM
+ * free endpoints (NVIDIA_MODEL, default
+ * nvidia/nemotron-3.5-super-vl-120b-a12b, ~40 req/min ceiling) when
+ * NVIDIA_API_KEY is set -> OpenRouter free models (OPENROUTER_MODEL,
+ * default z-ai/glm-5.3:free with provider-side free-model fallbacks,
+ * ~50 req/day) when OPENROUTER_API_KEY is set.
+ * Quota/overload/timeout advances the chain.
  * Invalid output gets one repair retry per provider with the
  * validation error fed back, then the failure is surfaced honestly.
  * Planning uses JSON (generateJson); website generation uses plain
@@ -78,7 +86,11 @@ export function geminiModels(env: Record<string, string | undefined> = process.e
 export function isAiConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim()) || isOpenRouterConfigured(env);
+  return (
+    Boolean(env.GEMINI_API_KEY?.trim()) ||
+    isNvidiaConfigured(env) ||
+    isOpenRouterConfigured(env)
+  );
 }
 
 /**
@@ -182,6 +194,7 @@ export function sanitizeForLog(text: string): string {
   return text
     .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
     .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/nvapi-[0-9A-Za-z_-]+/g, "[key]")
     .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
     .replace(/key=[^&\s]+/gi, "key=[key]");
 }
@@ -235,17 +248,19 @@ function extractJson(text: string): unknown {
 
 // Timeout budgets by format: routes cap at maxDuration=60s on Vercel,
 // so the timeout path through the whole chain must fit inside it.
-// Planning (json, small output): 15s primary + 20s Gemini fallback +
-// 20s OpenRouter = 55s worst case. Primary gets a short leash: an
-// overloaded free-tier model queues for a long time before answering,
-// so fail fast and fall back.
+// Planning (json, small output): 12s primary + 15s Gemini fallback +
+// 12s NVIDIA + 12s OpenRouter = 51s, deadline 55s. Primary gets a
+// short leash: an overloaded free-tier model queues for a long time
+// before answering, so fail fast and fall back.
 // Generation (text, tens of thousands of chars of files): primary 8s
-// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 25s +
-// OpenRouter 20s (real time to write files — 12s starved it live),
-// deadline 56s inside the 60s route limit.
+// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 20s +
+// NVIDIA Nemotron 15s + OpenRouter 12s, deadline 57s inside the 60s
+// route limit. The deadline truncates later steps, so overload
+// retries/repair retries can never push past it.
 export interface TimeoutProfile {
   primaryMs: number;
   fallbackMs: number;
+  nvidiaMs: number;
   openRouterMs: number;
   deadlineMs: number;
 }
@@ -254,20 +269,26 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
   return format === "text"
     ? {
         primaryMs: 8_000,
-        fallbackMs: 25_000,
-        openRouterMs: 20_000,
-        deadlineMs: 56_000,
+        fallbackMs: 20_000,
+        nvidiaMs: 15_000,
+        openRouterMs: 12_000,
+        deadlineMs: 57_000,
       }
     : {
-        primaryMs: 15_000,
-        fallbackMs: 20_000,
-        openRouterMs: 20_000,
+        primaryMs: 12_000,
+        fallbackMs: 15_000,
+        nvidiaMs: 12_000,
+        openRouterMs: 12_000,
         deadlineMs: 55_000,
       };
 }
 
-/** Hard cap on model calls per request (chain steps + repair retries). */
-const MAX_CALLS = 5;
+/**
+ * Hard cap on model calls per request (4 chain steps + repair
+ * retries + Gemini overload retries). The chain deadline is the
+ * real budget guard; this only stops pathological fast-error loops.
+ */
+const MAX_CALLS = 8;
 /** A repair/advance retry needs at least this much deadline left. */
 const MIN_RETRY_REMAINING_MS = 5_000;
 /**
@@ -305,6 +326,8 @@ export interface GenerateOptions {
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
+  /** Injectable for tests; defaults to the real NVIDIA NIM client. */
+  nvidiaClient?: GeminiClient;
   /** Injectable for tests; defaults to the real OpenRouter client. */
   openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
@@ -328,7 +351,7 @@ export interface GenerateTextOptions<T> extends GenerateOptions {
   repairHint?: string;
 }
 
-export type AiProvider = "gemini" | "openrouter";
+export type AiProvider = "gemini" | "nvidia" | "openrouter";
 
 export interface GenerateResult<T> {
   data: T;
@@ -479,8 +502,9 @@ function finalChainError(
 /**
  * Shared provider chain for JSON (planning) and text (generation).
  * - No provider key configured -> AiError not_configured (no network call).
- * - Chain: Gemini primary -> Gemini fallback -> OpenRouter free (if key
- *   set; skipped silently otherwise). Quota/timeout on one step advances
+ * - Chain: Gemini primary -> Gemini fallback -> NVIDIA Nemotron (if
+ *   key set) -> OpenRouter free (if key set; each skipped silently
+ *   when unconfigured). Quota/timeout on one step advances
  *   to the next; a Gemini 503 overload first retries the same step once
  *   after ~3s backoff (deadline permitting), then advances.
  * - Invalid output -> one repair retry on the same provider feeding the
@@ -496,6 +520,7 @@ async function runAiChain<T>(
 ): Promise<GenerateResult<T>> {
   const env = options.env ?? process.env;
   const geminiKey = env.GEMINI_API_KEY?.trim() ?? "";
+  const nvidiaKey = env.NVIDIA_API_KEY?.trim() ?? "";
   const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
   const { primary, fallback } = geminiModels(env);
   const timeouts = timeoutProfile(options.format);
@@ -518,6 +543,14 @@ async function runAiChain<T>(
       });
     }
   }
+  if (options.nvidiaClient || nvidiaKey) {
+    steps.push({
+      provider: "nvidia",
+      model: nvidiaModel(env),
+      timeoutMs: timeouts.nvidiaMs,
+      client: options.nvidiaClient ?? createNvidiaClient(nvidiaKey),
+    });
+  }
   if (options.openRouterClient || openRouterKey) {
     steps.push({
       provider: "openrouter",
@@ -529,7 +562,7 @@ async function runAiChain<T>(
   if (steps.length === 0) {
     throw new AiError(
       "not_configured",
-      "AI generation isn't configured yet — the Gemini API key is missing on the server (see docs/03-gemini-setup.md).",
+      "AI generation isn't configured yet — no AI provider key (Gemini, NVIDIA or OpenRouter) is set on the server (see docs/03-gemini-setup.md).",
     );
   }
 

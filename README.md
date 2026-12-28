@@ -67,11 +67,13 @@ flowchart LR
 ```
 
 **AI provider chain (free-tier honest):** Gemini Flash → Gemini
-Flash-Lite → OpenRouter free models, advancing automatically on quota,
-overload (503), timeout or empty responses, with per-provider
-diagnostics in error messages. Free tiers are genuinely limited —
-Flash is ~20 requests/day, Flash-Lite ~500/day, OpenRouter free
-~50/day — and one shared platform key serves all users, so quota
+Flash-Lite → NVIDIA Nemotron (NIM free endpoints) → OpenRouter free
+models, advancing automatically on quota, overload (503), timeout or
+empty responses, with per-provider diagnostics in error messages.
+Free tiers are genuinely limited — Flash is ~20 requests/day,
+Flash-Lite ~500/day, NVIDIA NIM free endpoints have a ~40
+requests/minute ceiling, OpenRouter free ~50/day — and one shared
+platform key serves all users, so quota
 exhaustion is a real, honestly-reported state, not a hidden failure.
 A Google AI Pro subscription does **not** raise API-key quota (separate
 billing); see [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md).
@@ -91,7 +93,7 @@ Full audit: [`docs/05-security-audit.md`](docs/05-security-audit.md).
   every query is also owner-scoped in app code, and another user's
   project returns 404 (no existence leak). Runnable cross-user check:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md).
-- **Keys stay server-side.** Gemini/OpenRouter keys are never
+- **Keys stay server-side.** Gemini/NVIDIA/OpenRouter keys are never
   `NEXT_PUBLIC_`, never sent to the browser, and stripped from logs/
   errors. The service-role key is used only by the owner-run demo seed
   script, never by the app.
@@ -108,7 +110,7 @@ Full audit: [`docs/05-security-audit.md`](docs/05-security-audit.md).
 | Language | TypeScript, strict mode |
 | UI | Tailwind CSS 4 + shadcn/ui, Geist + JetBrains Mono, Three.js hero |
 | Auth & database | Supabase Auth + Postgres, RLS on every table |
-| AI | `@google/genai` (Gemini) + OpenRouter fallback, server-side only |
+| AI | `@google/genai` (Gemini) + NVIDIA NIM + OpenRouter fallbacks, server-side only |
 | Code editing | Monaco Editor |
 | Preview | Sandpack (isolated iframe bundler) |
 | Validation | Zod everywhere AI or user input crosses a boundary |
@@ -130,7 +132,8 @@ npm run dev                  # http://localhost:3000
    `supabase/migrations/0001_init.sql` once, set auth URLs, enable
    Google. Click-by-click: [`docs/01-supabase-setup.md`](docs/01-supabase-setup.md).
 2. **Gemini** — create a free AI Studio key, set `GEMINI_API_KEY`.
-   Optional OpenRouter free key as third fallback:
+   Optional NVIDIA Nemotron (NIM) and OpenRouter free keys as
+   further fallbacks:
    [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md).
 3. **Demo account (optional)** — seed a recruiter demo:
    [`docs/06-demo-account.md`](docs/06-demo-account.md).
@@ -145,7 +148,9 @@ npm run dev                  # http://localhost:3000
 | `NEXT_PUBLIC_DEMO_EMAIL` | browser + server | Optional demo email shown on login (never a password) |
 | `GEMINI_API_KEY` | **server only** | Gemini API key |
 | `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` | server only | Primary / fallback model IDs |
-| `OPENROUTER_API_KEY` | **server only** | Optional third AI fallback |
+| `NVIDIA_API_KEY` | **server only** | Optional third AI fallback (Nemotron) |
+| `NVIDIA_MODEL` | server only | Free Nemotron model ID |
+| `OPENROUTER_API_KEY` | **server only** | Optional fourth AI fallback |
 | `OPENROUTER_MODEL` | server only | Free model ID (roster rotates) |
 
 `.env.local` is never committed. Server-only keys must never get a

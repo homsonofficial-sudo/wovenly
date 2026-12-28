@@ -1,7 +1,7 @@
 import type { GeminiCallResult, GeminiClient } from "./gemini";
 
 /**
- * Server-only OpenRouter client — third fallback in the AI chain.
+ * Server-only OpenRouter client — fourth fallback in the AI chain.
  *
  * OPENROUTER_API_KEY is read from env by the caller and passed in here;
  * it is never sent to the browser, logged, or included in errors.

@@ -25,7 +25,9 @@ three, for **Production and Preview** (the default):
 | `GEMINI_API_KEY` | the key from AI Studio |
 | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` |
-| `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3a) |
+| `NVIDIA_API_KEY` | optional — free key from build.nvidia.com (see §3a) |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (optional; this is the default) |
+| `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3b) |
 | `OPENROUTER_MODEL` | `z-ai/glm-5.3:free` (optional; this is the default) |
 
 Then **Deployments → latest → ⋯ → Redeploy** so the new variables are
@@ -57,19 +59,46 @@ returning errors, check the current free models in AI Studio and update
 `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` in Vercel — no code change
 needed.
 
-## 3a. OpenRouter free models (third fallback, optional)
+## 3a. NVIDIA Nemotron free endpoints (third fallback, optional)
 
 Wovenly's AI chain is:
 
 ```
 Gemini 3.8 Flash (~20/day) -> Gemini 3.5 Flash-Lite (~500/day)
+  -> NVIDIA Nemotron via NIM free endpoints (~40/min ceiling)
   -> OpenRouter free models (~50/day)
 ```
 
 Quota or timeout on one step automatically advances to the next. A
 Gemini 503 overload first retries the same model once after ~3 seconds
-(overload spikes are often transient), then advances. The OpenRouter step only runs when `OPENROUTER_API_KEY` is
-set; without it, the chain ends at Flash-Lite exactly as before.
+(overload spikes are often transient), then advances. The NVIDIA and
+OpenRouter steps only run when their keys are set; without them, the
+chain ends at Flash-Lite exactly as before.
+
+NVIDIA's hosted NIM endpoints are OpenAI-compatible and free for
+Developer Program members — this is the biggest free headroom in the
+chain (published ceiling ~40 requests/minute, up to ~10,000/day per
+account; varies by model and throttling is possible).
+
+1. Go to [build.nvidia.com](https://build.nvidia.com), create a free
+   NVIDIA Developer Program account. **Phone verification is
+   required; no payment card.** If a screen asks for a card, stop —
+   you're on the wrong path.
+2. Open a Nemotron model page marked **Free Endpoint** (e.g.
+   Nemotron 3.5 Super) and click **Get API Key** / generate a
+   key. Copy it — it starts with `nvapi-`.
+3. Add `NVIDIA_API_KEY` in Vercel (Production + Preview), never in
+   chat or the repo. Optionally `NVIDIA_MODEL` — default
+   `nvidia/nemotron-3.5-super-vl-120b-a12b` (best quality/speed
+   balance for code generation: SWE-bench 71, 12B active params).
+   For maximum quality try `moonshotai/kimi-k3.1-pro` or
+   `nvidia/nemotron-3-ultra-550b-a55b` (slower); for maximum speed
+   `nvidia/nemotron-3.5-lightning-30b-a3b`. Only models
+   marked Free Endpoint are free — catalog membership alone doesn't
+   mean free access.
+4. Redeploy.
+
+## 3b. OpenRouter free models (fourth fallback, optional)
 
 1. Create a free account at [openrouter.ai](https://openrouter.ai) and
    generate an API key (no payment method needed for `:free` models).

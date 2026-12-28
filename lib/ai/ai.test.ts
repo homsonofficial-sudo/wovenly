@@ -16,6 +16,11 @@ import {
   type GeminiClient,
 } from "./gemini";
 import {
+  createNvidiaClient,
+  isNvidiaConfigured,
+  nvidiaModel,
+} from "./nvidia";
+import {
   createOpenRouterClient,
   openRouterModel,
   openRouterModels,
@@ -506,27 +511,31 @@ describe("createOpenRouterClient", () => {
 });
 
 describe("timeout profiles by format", () => {
-  it("planning (json) keeps 15/20/20s inside the 60s route limit", () => {
+  it("planning (json) keeps 12/15/12/12s inside the 60s route limit", () => {
     const p = timeoutProfile("json");
     expect(p).toEqual({
-      primaryMs: 15_000,
-      fallbackMs: 20_000,
-      openRouterMs: 20_000,
+      primaryMs: 12_000,
+      fallbackMs: 15_000,
+      nvidiaMs: 12_000,
+      openRouterMs: 12_000,
       deadlineMs: 55_000,
     });
-    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBeLessThan(60_000);
+    expect(
+      p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
+    ).toBeLessThan(60_000);
   });
-  it("generation (text) is 8/25/20s with a 56s deadline", () => {
+  it("generation (text) is 8/20/15/12s with a 57s deadline", () => {
     const p = timeoutProfile("text");
     expect(p).toEqual({
       primaryMs: 8_000,
-      fallbackMs: 25_000,
-      openRouterMs: 20_000,
-      deadlineMs: 56_000,
+      fallbackMs: 20_000,
+      nvidiaMs: 15_000,
+      openRouterMs: 12_000,
+      deadlineMs: 57_000,
     });
-    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBeLessThan(
-      p.deadlineMs,
-    );
+    expect(
+      p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
+    ).toBeLessThan(p.deadlineMs);
     expect(p.deadlineMs).toBeLessThan(60_000);
   });
 });
@@ -745,5 +754,256 @@ describe("openRouterModels fallback list", () => {
         (m) => m === "google/gemma-4-31b-it:free",
       ),
     ).toHaveLength(1);
+  });
+});
+
+describe("NVIDIA Nemotron third fallback", () => {
+  it("chain order: Gemini quota -> Flash-Lite overload -> NVIDIA success, OpenRouter untouched", async () => {
+    const gemini = mockClient(async ({ model }) => {
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      throw Object.assign(new Error("503 high demand"), { status: 503 });
+    });
+    const nvidia = mockClient(async () =>
+      okResult(JSON.stringify(validPlan), "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+    );
+    const openRouter = mockClient(async () =>
+      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      nvidiaClient: nvidia,
+      openRouterClient: openRouter,
+      env: { NVIDIA_API_KEY: "nv-key", OPENROUTER_API_KEY: "or-key" },
+      overloadRetryDelayMs: 0,
+    });
+    expect(result.provider).toBe("nvidia");
+    expect(result.usedFallback).toBe(true);
+    expect(result.usage.model).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(nvidia.generate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      }),
+    );
+    expect(openRouter.generate).not.toHaveBeenCalled();
+  });
+
+  it("skips NVIDIA when no key, falls to OpenRouter; diagnostics name the Nemotron model when it fails", async () => {
+    const gemini = mockClient(async () => {
+      throw Object.assign(new Error("429 quota"), { status: 429 });
+    });
+    const openRouter = mockClient(async () =>
+      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+    );
+    const skipped = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      openRouterClient: openRouter,
+      env: { OPENROUTER_API_KEY: "or-key" },
+    });
+    expect(skipped.provider).toBe("openrouter");
+
+    const failingNvidia = mockClient(async () => {
+      throw Object.assign(new Error("503 unavailable"), { status: 503 });
+    });
+    const failingOpenRouter = mockClient(async () => {
+      throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    });
+    const error = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      nvidiaClient: failingNvidia,
+      openRouterClient: failingOpenRouter,
+      env: { NVIDIA_API_KEY: "nv-key", OPENROUTER_API_KEY: "or-key" },
+      overloadRetryDelayMs: 0,
+    }).then(
+      (): Error => {
+        throw new Error("expected rejection");
+      },
+      (e: unknown) => e as Error,
+    );
+    expect(error.message).toContain("All free AI providers are busy");
+    expect(error.message).toContain(
+      "nvidia/nemotron-3.5-super-vl-120b-a12b: overloaded",
+    );
+    expect(error.message).toContain("z-ai/glm-5.3:free: timeout after");
+  });
+
+  it("nvidiaModel defaults to Nemotron Lightning, env overrides; configured check", () => {
+    expect(nvidiaModel({})).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(
+      nvidiaModel({ NVIDIA_MODEL: "nvidia/nemotron-3-ultra-550b-a55b" }),
+    ).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+    expect(isNvidiaConfigured({})).toBe(false);
+    expect(isNvidiaConfigured({ NVIDIA_API_KEY: " nvapi-x " })).toBe(true);
+  });
+});
+
+describe("createNvidiaClient", () => {
+  it("posts OpenAI-compatible chat completions to NIM and maps usage/model", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: { prompt_tokens: 11, completion_tokens: 22 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createNvidiaClient("nvapi-secret", fetchFn as never);
+    const result = await client.generate({
+      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      systemInstruction: "sys",
+      prompt: "hello",
+      maxOutputTokens: 32768,
+      format: "json",
+      signal: new AbortController().signal,
+    });
+    expect(result.text).toBe('{"ok":true}');
+    expect(result.usage).toEqual({
+      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      inputTokens: 11,
+      outputTokens: 22,
+    });
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions");
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      "Bearer nvapi-secret",
+    );
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(body.max_tokens).toBe(8_000);
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(body.messages).toHaveLength(2);
+  });
+
+  it("retries JSON mode without response_format on HTTP 400", async () => {
+    let calls = 0;
+    const fetchFn = vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({ error: { message: "response_format unsupported" } }),
+          { status: 400, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"ok":true}' } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    const client = createNvidiaClient("k", fetchFn as never);
+    const result = await client.generate({
+      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      systemInstruction: "s",
+      prompt: "p",
+      maxOutputTokens: 100,
+      format: "json",
+      signal: new AbortController().signal,
+    });
+    expect(result.text).toBe('{"ok":true}');
+    expect(calls).toBe(2);
+    const [, secondInit] = fetchFn.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(
+      JSON.parse(secondInit.body as string).response_format,
+    ).toBeUndefined();
+  });
+
+  it("text format omits response_format; errors preserve status; empty content is 503 with diagnostics", async () => {
+    const okFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: "SUMMARY: ok" } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createNvidiaClient("k", okFetch as never);
+    await client.generate({
+      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      systemInstruction: "s",
+      prompt: "p",
+      maxOutputTokens: 100,
+      format: "text",
+      signal: new AbortController().signal,
+    });
+    const [, init] = okFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).response_format).toBeUndefined();
+
+    const rateLimited = createNvidiaClient(
+      "k",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ error: { message: "rate limited" } }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ) as never,
+    );
+    await expect(
+      rateLimited.generate({
+        model: "m",
+        systemInstruction: "s",
+        prompt: "p",
+        maxOutputTokens: 10,
+        format: "text",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ status: 429, message: "rate limited" });
+
+    const empty = createNvidiaClient(
+      "k",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            choices: [
+              {
+                message: { content: null, reasoning: "thinking..." },
+                finish_reason: "length",
+              },
+            ],
+            usage: { prompt_tokens: 5, completion_tokens: 6 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ) as never,
+    );
+    let caught: unknown;
+    try {
+      await empty.generate({
+        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        systemInstruction: "s",
+        prompt: "p",
+        maxOutputTokens: 100,
+        format: "text",
+        signal: new AbortController().signal,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toMatchObject({ status: 503 });
+    const msg = (caught as Error).message;
+    expect(msg).toContain("NVIDIA NIM returned an empty response");
+    expect(msg).toContain("finish_reason=length");
+    expect(msg).toContain("reasoning=11 chars");
+    expect(msg).not.toContain("thinking...");
   });
 });
