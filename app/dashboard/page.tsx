@@ -61,7 +61,7 @@ export default async function DashboardPage({
           </h1>
           <p className="mt-2 max-w-2xl text-muted-foreground">
             Your website projects live here. Create one, write the brief, and
-            it&apos;s ready for AI generation in Milestone 3.
+            then generate it with AI.
           </p>
         </div>
         <Button asChild>
@@ -97,7 +97,7 @@ export default async function DashboardPage({
             <h2 className="mt-5 text-xl font-semibold">No websites yet</h2>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
               Create your first project and describe the website you want.
-              The brief is saved now; AI generation arrives in Milestone 3.
+              Describe it, approve the AI plan, and generate your website.
             </p>
             <Button asChild className="mt-6">
               <Link href={newProjectHref}>

@@ -114,7 +114,7 @@ export function ProjectForm({
         <Label htmlFor="project-prompt">
           Describe your website{" "}
           <span className="font-normal text-muted-foreground">
-            (this becomes the brief for AI generation in Milestone 3)
+            (this becomes the brief the AI builds from)
           </span>
         </Label>
         <textarea
