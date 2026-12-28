@@ -12,6 +12,8 @@ import {
   isOverloadedError,
   isQuotaError,
   mapGeminiError,
+  shouldRetryStrictFailure,
+  strictAttemptTimeoutMs,
   timeoutProfile,
   type GeminiClient,
 } from "./gemini";
@@ -567,6 +569,49 @@ describe("timeout profiles by format", () => {
       p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
     ).toBeLessThan(p.deadlineMs);
     expect(p.deadlineMs).toBeLessThan(60_000);
+  });
+
+  it("strict attempt gets nearly the whole deadline (50s plan / 52s text)", () => {
+    // First attempt: full deadline remaining.
+    expect(
+      strictAttemptTimeoutMs("json", timeoutProfile("json").deadlineMs),
+    ).toBe(50_000);
+    expect(
+      strictAttemptTimeoutMs("text", timeoutProfile("text").deadlineMs),
+    ).toBe(52_000);
+    // Retry after a fast failure + backoff: same cap, truncated to
+    // what remains (never past the deadline).
+    expect(strictAttemptTimeoutMs("json", 52_000)).toBe(50_000);
+    expect(strictAttemptTimeoutMs("json", 49_000)).toBe(49_000);
+    expect(strictAttemptTimeoutMs("text", 51_000)).toBe(51_000);
+    expect(strictAttemptTimeoutMs("json", 0)).toBe(0);
+    expect(strictAttemptTimeoutMs("json", -5_000)).toBe(0);
+  });
+
+  it("strict retries only fast failures, with attempts + deadline left", () => {
+    const base = { attemptsMade: 1, elapsedMs: 2_000, remainingMs: 51_000 };
+    expect(shouldRetryStrictFailure(base)).toBe(true);
+    expect(shouldRetryStrictFailure({ ...base, elapsedMs: 9_999 })).toBe(
+      true,
+    );
+    // A long attempt cut off mid-stream is final — no retry, so the
+    // error reports 1 attempt.
+    expect(shouldRetryStrictFailure({ ...base, elapsedMs: 10_000 })).toBe(
+      false,
+    );
+    expect(shouldRetryStrictFailure({ ...base, elapsedMs: 50_000 })).toBe(
+      false,
+    );
+    // Attempt cap and deadline room still apply.
+    expect(shouldRetryStrictFailure({ ...base, attemptsMade: 3 })).toBe(
+      false,
+    );
+    expect(shouldRetryStrictFailure({ ...base, remainingMs: 1_000 })).toBe(
+      false,
+    );
+    expect(shouldRetryStrictFailure({ ...base, remainingMs: 1_001 })).toBe(
+      true,
+    );
   });
 });
 

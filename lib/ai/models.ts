@@ -4,9 +4,11 @@ import { z } from "zod";
  * User-selectable AI models (shared client/server catalog).
  *
  * "auto" runs the recommended fallback chain. A specific choice is
- * strict: only that model is tried (up to 3 attempts), never another
- * model. The UI says so in the picker hint, and a strict failure
- * names the chosen model instead of silently switching.
+ * strict: only that model is tried, never another model. It gets
+ * nearly the whole time budget for one long attempt; only fast
+ * failures retry (up to 3 attempts). The UI says so in the picker
+ * hint, and a strict failure names the chosen model instead of
+ * silently switching.
  *
  * This module is client-safe: it holds labels/descriptions only,
  * never keys. Availability is checked server-side from env (see

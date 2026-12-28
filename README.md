@@ -34,8 +34,9 @@ error states when free-tier AI providers are busy. The full plan is in
   the error for a minimal repair.
 - **Pick your AI model.** Auto, Gemini Flash / Flash-Lite, NVIDIA
   Nemotron 3.5 Lightning, or Flint 1.1 free. Auto falls back across
-  free models; picking a specific model uses only that model (up to
-  3 attempts, never switching).
+  free models; picking a specific model uses only that model (one
+  long attempt with nearly the full time budget; quick failures
+  retry up to 3 attempts, never switching).
 - **Version history.** Every generation, save, AI edit and restore is a
   snapshot. Restore any version — history is append-only, nothing is
   ever deleted.

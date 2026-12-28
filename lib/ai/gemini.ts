@@ -34,8 +34,10 @@ import {
  * fallbacks in Auto mode, ~50 req/day) when OPENROUTER_API_KEY is set.
  * Auto: quota/overload/timeout advances the chain; invalid output
  * gets one repair retry per provider. A specific user choice is
- * strict: only that model, up to 3 attempts total (repair retries
- * count as attempts), never another model.
+ * strict: only that model, never another model. Its first attempt
+ * gets nearly the whole deadline (slow free endpoints can stream
+ * useful output for ~50s); only fast failures retry, up to 3
+ * attempts total (repair retries count as attempts).
  * Planning uses JSON (generateJson); website generation uses plain
  * text in a delimiter file format (generateText + lib/ai/parse-files)
  * because multi-file code inside one JSON string breaks on escaping
@@ -307,6 +309,54 @@ const MAX_CALLS = 8;
 /** Strict user choice: same model only, at most this many attempts. */
 const STRICT_MAX_ATTEMPTS = 3;
 const STRICT_RETRY_BACKOFF_MS = 2_000;
+/**
+ * Strict first-attempt leash. Live NVIDIA logs (2026-12-28) showed
+ * Nemotron Lightning streaming 7,344 chars in a 35s plan attempt
+ * (~210 chars/s) before being cut off, then 2,445 chars in the 18s
+ * retry — the model was working, just slow. Splitting the deadline
+ * across attempts therefore wastes the partial generation. Give a
+ * strict attempt nearly the whole deadline instead (50s of the 55s
+ * plan deadline, 52s of the 57s text deadline, leaving ~5s for
+ * persistence/response), and only retry failures that came back
+ * fast (see STRICT_FAST_FAILURE_MS), where a fresh attempt still
+ * has a realistic budget.
+ */
+const STRICT_ATTEMPT_MS: Record<AiFormat, number> = {
+  json: 50_000,
+  text: 52_000,
+};
+/** Strict failures slower than this are not retried. */
+const STRICT_FAST_FAILURE_MS = 10_000;
+
+/**
+ * Timeout for one strict attempt given the deadline time left.
+ * The first attempt (full deadline remaining) gets 50s/52s; a retry
+ * after a fast failure gets the same cap truncated to what remains.
+ */
+export function strictAttemptTimeoutMs(
+  format: AiFormat,
+  remainingMs: number,
+): number {
+  return Math.max(0, Math.min(STRICT_ATTEMPT_MS[format], remainingMs));
+}
+
+/**
+ * Whether a strict failure may retry the same model: attempts left,
+ * the failure came back fast (<10s — quota/overload/empty/invalid
+ * rather than a long generation cut off mid-stream), and some
+ * deadline remains for backoff + another attempt.
+ */
+export function shouldRetryStrictFailure(input: {
+  attemptsMade: number;
+  elapsedMs: number;
+  remainingMs: number;
+}): boolean {
+  return (
+    input.attemptsMade < STRICT_MAX_ATTEMPTS &&
+    input.elapsedMs < STRICT_FAST_FAILURE_MS &&
+    input.remainingMs > 1_000
+  );
+}
 /** A repair/advance retry needs at least this much deadline left. */
 const MIN_RETRY_REMAINING_MS = 5_000;
 /**
@@ -341,7 +391,9 @@ async function callWithTimeout(
 export interface GenerateOptions {
   /**
    * User's model choice. "auto" (default) falls back across models;
-   * a specific model is strict — only it is tried, up to 3 attempts.
+   * a specific model is strict — only it is tried, with nearly the
+   * whole deadline for the first attempt and retries only after
+   * fast failures (up to 3 attempts).
    */
   modelChoice?: ModelChoiceId;
   systemInstruction: string;
@@ -594,11 +646,16 @@ function finalStrictError(
  *   backoff (deadline permitting), then advances. Invalid output ->
  *   one repair retry on the same provider, then advance with the
  *   original prompt. At most MAX_CALLS model calls total.
- * - Strict choice (specific model): only that step exists. Every
- *   failure kind (quota/overload/timeout/empty/upstream/invalid
- *   output) retries the SAME model after ~2s backoff, deadline
- *   permitting, up to STRICT_MAX_ATTEMPTS calls total — a repair
- *   retry for invalid output counts as one of those attempts.
+ * - Strict choice (specific model): only that step exists. The
+ *   first attempt gets nearly the whole deadline (50s plan / 52s
+ *   text) because slow free models stream useful output that a
+ *   shorter leash cuts off mid-generation. A failure retries the
+ *   SAME model after ~2s backoff only when it came back fast
+ *   (<10s: quota/overload/empty/upstream/invalid output) and
+ *   deadline remains, up to STRICT_MAX_ATTEMPTS calls total — a
+ *   repair retry for invalid output counts as one of those
+ *   attempts. A long attempt that times out is final: the error
+ *   reports 1 attempt.
  */
 async function runAiChain<T>(
   options: GenerateOptions & {
@@ -678,17 +735,6 @@ async function runAiChain<T>(
     }
     steps.push(step);
   }
-  if (modelChoice !== "auto" && steps.length > 0) {
-    // The user explicitly picked this model: give each attempt a
-    // longer leash than its fail-fast Auto slot. The overall deadline
-    // still caps total time, so a slow first attempt can leave fewer
-    // than 3 attempts — the error reports attempts actually made.
-    const chosenFloorMs = options.format === "text" ? 40_000 : 35_000;
-    steps[0] = {
-      ...steps[0],
-      timeoutMs: Math.max(steps[0].timeoutMs, chosenFloorMs),
-    };
-  }
   if (steps.length === 0) {
     throw new AiError(
       "not_configured",
@@ -708,13 +754,26 @@ async function runAiChain<T>(
   const maxCalls = strict ? STRICT_MAX_ATTEMPTS : MAX_CALLS;
   let attemptsMade = 0;
   /**
-   * Strict retry gate: same model again after ~2s, only while an
-   * attempt and some deadline remain. Returns false when exhausted.
+   * Strict retry gate: same model again after ~2s, only when the
+   * failure was fast (<10s), an attempt remains, and some deadline
+   * is left. A long attempt (e.g. a 50s timeout mid-stream) is
+   * final — retrying would just repeat the cut-off generation with
+   * a shorter leash. Returns false when no retry is allowed.
    */
-  const strictRetryBackoff = async (): Promise<boolean> => {
-    if (!strict || attemptsMade >= STRICT_MAX_ATTEMPTS) return false;
+  const strictRetryBackoff = async (
+    lastElapsedMs: number,
+  ): Promise<boolean> => {
+    if (!strict) return false;
     const remainingMs = timeouts.deadlineMs - (Date.now() - startedAt);
-    if (remainingMs <= 1_000) return false;
+    if (
+      !shouldRetryStrictFailure({
+        attemptsMade,
+        elapsedMs: lastElapsedMs,
+        remainingMs,
+      })
+    ) {
+      return false;
+    }
     const delayMs =
       options.overloadRetryDelayMs ?? STRICT_RETRY_BACKOFF_MS;
     await sleep(Math.min(delayMs, Math.max(0, remainingMs - 1_000)));
@@ -744,7 +803,13 @@ async function runAiChain<T>(
         );
         throw finalChainError(failures, deadlineError, step.model);
       }
-      timeoutMs = Math.min(timeoutMs, remaining);
+      // Strict: nearly the whole deadline for this attempt (50s
+      // plan / 52s text on the first try; a retry after a fast
+      // failure gets the same cap truncated to what remains).
+      // Auto: the step's fail-fast slot, truncated to the deadline.
+      timeoutMs = strict
+        ? strictAttemptTimeoutMs(options.format, remaining)
+        : Math.min(timeoutMs, remaining);
     }
 
     let result: GeminiCallResult;
@@ -770,9 +835,10 @@ async function runAiChain<T>(
         classifyStepFailure(step, error, Date.now() - callStartedAt),
       );
       if (strict) {
-        // Strict choice: retry the SAME model on any failure kind
-        // (quota/overload/timeout/empty/upstream), never switch.
-        if (await strictRetryBackoff()) continue;
+        // Strict choice: retry the SAME model only on a fast
+        // failure (quota/overload/empty/upstream), never switch; a
+        // long timeout is final.
+        if (await strictRetryBackoff(Date.now() - callStartedAt)) continue;
         throw finalStrictError(
           modelChoice as ConcreteModelId,
           failures,
@@ -826,7 +892,7 @@ async function runAiChain<T>(
         classifyStepFailure(step, emptyError, Date.now() - callStartedAt),
       );
       if (strict) {
-        if (await strictRetryBackoff()) continue;
+        if (await strictRetryBackoff(Date.now() - callStartedAt)) continue;
         throw finalStrictError(
           modelChoice as ConcreteModelId,
           failures,
@@ -877,11 +943,12 @@ async function runAiChain<T>(
     const retryRemainingMs =
       timeouts.deadlineMs - (Date.now() - startedAt);
     if (strict) {
-      // Repair retry on the SAME model; it counts as one of the 3
-      // attempts. Prompt is rebuilt from the original each time so
-      // repair instructions never nest.
+      // Repair retry on the SAME model, only if the invalid output
+      // came back fast; it counts as one of the 3 attempts. Prompt
+      // is rebuilt from the original each time so repair
+      // instructions never nest.
       failures.push(invalidFailure);
-      if (await strictRetryBackoff()) {
+      if (await strictRetryBackoff(invalidFailure.elapsedMs)) {
         prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
         continue;
       }

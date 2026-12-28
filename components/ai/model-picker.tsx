@@ -162,7 +162,7 @@ export function ModelPicker({
           ? `${selected.label} isn't configured on the server — pick Auto or another model.`
           : value === "auto"
             ? selected.description
-            : `${selected.description} Only this model will be used — it retries up to 3 times, with no switching to another model.`}
+            : `${selected.description} Only this model will be used — it gets nearly the full time budget, quick failures retry up to 3 attempts, and it never switches to another model.`}
       </p>
     </div>
   );

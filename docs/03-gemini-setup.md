@@ -112,7 +112,9 @@ account; varies by model and throttling is possible).
    `z-ai/glm-5.3:free`, then `google/gemma-4-31b-it:free` — so
    OpenRouter itself tries the next free model when one is down.
    Picking Flint specifically in the model picker is strict: only
-   Flint is sent, retried up to 3 times, never switched. The free roster rotates: if a model
+   Flint is sent with nearly the full time budget for one long
+   attempt; only quick failures retry (up to 3 attempts), and it
+   never switches to another model. The free roster rotates: if a model
    disappears, set `OPENROUTER_MODEL` to a current `:free` model in
    Vercel, no code change needed.
 3. Redeploy.

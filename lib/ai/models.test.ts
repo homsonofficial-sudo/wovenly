@@ -305,6 +305,57 @@ describe("user-chosen model chain order", () => {
     expect(new Set(calls)).toEqual(new Set([MODEL_BY_CHOICE["glm-free"]]));
   });
 
+  it("strict long timeout is final: one 50s attempt, no retry, no switching", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const clients = recordingClients(calls, new Set());
+      const nvidiaClient: GeminiClient = {
+        // Never answers; only the strict attempt timeout's abort
+        // signal ends the call (like the real fetch client).
+        generate: vi.fn(
+          ({ model, signal }: { model: string; signal: AbortSignal }) => {
+            calls.push(model);
+            return new Promise<never>((_resolve, reject) => {
+              signal.addEventListener("abort", () =>
+                reject(
+                  Object.assign(new Error("aborted"), {
+                    name: "AbortError",
+                  }),
+                ),
+              );
+            });
+          },
+        ),
+      };
+      const attempt = generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        modelChoice: "nemotron-super",
+        env: ALL_ENV,
+        overloadRetryDelayMs: 0,
+        client: clients.client,
+        nvidiaClient,
+        openRouterClient: clients.openRouterClient,
+      });
+      const assertion = expect(attempt).rejects.toThrow(
+        /couldn't answer after 1 attempt \(timed out\)\. Pick Auto or another model, or try again\./,
+      );
+      // Still running just before the 50s strict leash expires —
+      // the old 35s cut-off would already have aborted it.
+      await vi.advanceTimersByTimeAsync(49_999);
+      expect(calls).toEqual([MODEL_BY_CHOICE["nemotron-super"]]);
+      await vi.advanceTimersByTimeAsync(1);
+      await assertion;
+      // Exactly one attempt; no retry, no other provider.
+      expect(calls).toEqual([MODEL_BY_CHOICE["nemotron-super"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("auto still falls back across models with a notice", async () => {
     const calls: string[] = [];
     const clients = recordingClients(
