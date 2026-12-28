@@ -56,12 +56,6 @@ export default async function ProjectPage({
     .select("path, content")
     .eq("project_id", id)
     .order("path", { ascending: true });
-  const { data: byokRow } = await supabase
-    .from("user_ai_keys")
-    .select("id")
-    .eq("user_id", user.id)
-    .eq("provider", "gemini")
-    .maybeSingle();
   const files = (fileRows ?? []).map((row) => ({
     path: row.path as string,
     size: (row.content as string).length,
@@ -108,7 +102,7 @@ export default async function ProjectPage({
         initialPlan={plan}
         initialFiles={files}
         status={project.status}
-        aiConfigured={isAiConfigured() || Boolean(byokRow)}
+        aiConfigured={isAiConfigured()}
       />
 
       <Card className="mt-6" id="project-details">

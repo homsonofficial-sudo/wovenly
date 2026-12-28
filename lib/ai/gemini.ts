@@ -153,14 +153,6 @@ async function callWithTimeout(
   }
 }
 
-export interface AiCredentials {
-  apiKey: string;
-  primaryModel: string;
-  /** Null disables quota fallback (BYOK: never silently use another key/model). */
-  fallbackModel: string | null;
-  source: "byok" | "platform";
-}
-
 export interface GenerateJsonOptions<T> {
   systemInstruction: string;
   prompt: string;
@@ -170,8 +162,6 @@ export interface GenerateJsonOptions<T> {
   client?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
-  /** Resolved BYOK/platform credentials; defaults to platform env key. */
-  credentials?: AiCredentials;
 }
 
 /**
@@ -184,26 +174,15 @@ export async function generateJson<T>(
   options: GenerateJsonOptions<T>,
 ): Promise<{ data: T; usage: AiUsage; usedFallback: boolean }> {
   const env = options.env ?? process.env;
-  const credentials: AiCredentials =
-    options.credentials ??
-    (() => {
-      const { primary, fallback } = geminiModels(env);
-      return {
-        apiKey: env.GEMINI_API_KEY?.trim() ?? "",
-        primaryModel: primary,
-        fallbackModel: fallback,
-        source: "platform" as const,
-      };
-    })();
-  if (!options.client && !credentials.apiKey) {
+  const apiKey = env.GEMINI_API_KEY?.trim() ?? "";
+  const { primary, fallback } = geminiModels(env);
+  if (!options.client && !apiKey) {
     throw new AiError(
       "not_configured",
-      "AI generation isn't configured yet — the Gemini API key is missing on the server (see docs/03-gemini-setup.md). You can also add your own key in Settings.",
+      "AI generation isn't configured yet — the Gemini API key is missing on the server (see docs/03-gemini-setup.md).",
     );
   }
-  const client = options.client ?? createGeminiClient(credentials.apiKey);
-  const primary = credentials.primaryModel;
-  const fallback = credentials.fallbackModel;
+  const client = options.client ?? createGeminiClient(apiKey);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   let model = primary;
@@ -227,22 +206,10 @@ export async function generateJson<T>(
         timeoutMs,
       );
     } catch (error) {
-      if (
-        isQuotaError(error) &&
-        !usedFallback &&
-        fallback &&
-        model !== fallback
-      ) {
+      if (isQuotaError(error) && !usedFallback && model !== fallback) {
         model = fallback;
         usedFallback = true;
         continue;
-      }
-      if (isQuotaError(error) && credentials.source === "byok") {
-        throw new AiError(
-          "quota",
-          "Your own Gemini API key has hit its quota/rate limit. Wait for it to reset, check your AI Studio limits, or remove your key in Settings to use Wovenly's shared free quota.",
-          model,
-        );
       }
       throw mapGeminiError(error, model);
     }
@@ -283,35 +250,4 @@ export async function generateJson<T>(
   }
   // Unreachable, but keeps TypeScript honest.
   throw new AiError("invalid_output", "The AI returned unusable output.", model);
-}
-
-/**
- * Validate a user-supplied Gemini key with one minimal API call
- * (list models). Throws AiError with an honest message on failure;
- * never echoes the key.
- */
-export async function validateGeminiKey(
-  apiKey: string,
-  client?: { listModels: () => Promise<void> },
-): Promise<void> {
-  try {
-    if (client) {
-      await client.listModels();
-      return;
-    }
-    const ai = new GoogleGenAI({ apiKey });
-    const pager = await ai.models.list({ config: { pageSize: 1 } });
-    await pager[Symbol.asyncIterator]().next();
-  } catch (error) {
-    if (isQuotaError(error)) {
-      throw new AiError(
-        "quota",
-        "That key is valid but currently rate-limited/quota-exhausted, so it couldn't be verified. Try saving again in a little while.",
-      );
-    }
-    throw new AiError(
-      "upstream",
-      "That API key was rejected by Gemini. Check you copied the full key from Google AI Studio and try again.",
-    );
-  }
 }

@@ -26,12 +26,6 @@ three, for **Production and Preview** (the default):
 | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` |
 
-Also add the BYOK encryption key (server-side only):
-
-| Name | Value |
-| --- | --- |
-| `BYOK_ENCRYPTION_KEY` | output of `openssl rand -base64 32` |
-
 Then **Deployments → latest → ⋯ → Redeploy** so the new variables are
 picked up.
 
@@ -47,9 +41,14 @@ For local development, put the same three lines in `.env.local`
   the primary model's daily quota is exhausted, Wovenly automatically
   retries once on the fallback and tells you it did. Quality is a bit
   lower; availability is much higher.
-- Wovenly also caps each user at 40 AI calls/day in-app
-  (`DAILY_AI_LIMIT` in `lib/ai/service.ts`) and records every call in
-  `usage_records`.
+- The quota above is **shared by all users** (one platform key), so
+  Wovenly caps each user at **6 AI calls/day** in-app
+  (`PER_USER_DAILY_AI_LIMIT` in `lib/ai/limits.ts`; plan, generate and
+  regenerations each count as one call, recorded in `usage_records`).
+  A user who hits their cap sees a clear "today's free generation
+  limit" message and can generate again tomorrow — other users keep
+  their own allowance. Note the primary model's ~20/day is shared, so
+  busy days will mostly run on the Flash-Lite fallback.
 - When quota is truly exhausted, the UI shows a clear quota error —
   never a fake success.
 
@@ -71,29 +70,8 @@ Live preview and code editing of the generated files arrive in
 Milestone 4 (Sandpack + Monaco). Generated code is stored as data and
 is never executed in the Wovenly app or on the server.
 
-## 5. BYOK — users bring their own key
+## 5. BYOK (planned, not built yet)
 
-Signed-in users can save their own Gemini API key under
-**Dashboard → Settings → AI provider**. When a user has a saved key:
-
-- Their generations run on **their** key and chosen model (including
-  premium models their key unlocks, via the custom-model option), so
-  they spend their own quota instead of the shared platform quota.
-- If their key hits its quota, Wovenly says so plainly — it never
-  silently falls back to the platform key.
-- Without a saved key, the platform key + Flash-Lite fallback above
-  applies, with a 40-calls/day in-app cap (200/day for BYOK users).
-
-Security design:
-
-- Keys are verified with one minimal Gemini call before saving, then
-  encrypted with **AES-256-GCM** (`lib/ai/crypto.ts`) using
-  `BYOK_ENCRYPTION_KEY`. Only ciphertext is stored
-  (`supabase/migrations/0002_user_ai_keys.sql` — run it once in the
-  Supabase SQL editor after 0001). The browser only ever sees the last
-  4 characters.
-- Rotating `BYOK_ENCRYPTION_KEY` invalidates saved user keys; affected
-  users simply re-enter their key in Settings.
-- If `BYOK_ENCRYPTION_KEY` is missing, saving a key returns a clear
-  "BYOK is not configured on the server" error and the platform-key
-  path keeps working.
+Letting users bring their own Gemini/OpenAI/Anthropic API key is
+planned for a later milestone. For now every generation uses the
+platform key and the fair-use caps above.

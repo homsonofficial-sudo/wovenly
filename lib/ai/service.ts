@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { projectIdSchema } from "@/lib/validations/project";
+import { AiError, type AiUsage } from "./gemini";
 import {
-  AiError,
-  geminiModels,
-  type AiCredentials,
-  type AiUsage,
-} from "./gemini";
-import { decryptUserKey, ByokCryptoError } from "./crypto";
+  dailyLimitMessage,
+  isOverDailyLimit,
+  startOfUtcDay,
+} from "./limits";
 
 /**
  * Shared plumbing for /api/ai/* route handlers: auth, ownership,
@@ -15,10 +14,7 @@ import { decryptUserKey, ByokCryptoError } from "./crypto";
  * recording. Every AI route goes through here.
  */
 
-/** Honest per-user daily cap across plan+generate, free-tier friendly. */
-export const DAILY_AI_LIMIT = 40;
-/** BYOK users spend their own quota, so the in-app cap is higher. */
-export const DAILY_AI_LIMIT_BYOK = 200;
+export { PER_USER_DAILY_AI_LIMIT } from "./limits";
 
 export interface AiProject {
   id: string;
@@ -35,7 +31,6 @@ export interface AiContext {
   supabase: Supabase;
   userId: string;
   project: AiProject;
-  credentials: AiCredentials;
 }
 
 export function aiErrorResponse(status: number, error: string) {
@@ -60,62 +55,6 @@ export function aiFailureResponse(error: unknown) {
   );
 }
 
-
-/**
- * Resolve which Gemini credentials to use for this user: their own
- * BYOK key when saved (decrypted server-side only), otherwise the
- * platform key with Flash-Lite quota fallback. BYOK never falls back
- * to the platform key silently.
- */
-export async function resolveAiCredentials(
-  supabase: Supabase,
-  userId: string,
-): Promise<
-  | { ok: true; credentials: AiCredentials }
-  | { ok: false; response: NextResponse }
-> {
-  const { data: row } = await supabase
-    .from("user_ai_keys")
-    .select("encrypted_key, model")
-    .eq("user_id", userId)
-    .eq("provider", "gemini")
-    .maybeSingle();
-  if (row?.encrypted_key) {
-    try {
-      const apiKey = decryptUserKey(row.encrypted_key as string);
-      return {
-        ok: true,
-        credentials: {
-          apiKey,
-          primaryModel:
-            (row.model as string | null)?.trim() || geminiModels().primary,
-          fallbackModel: null,
-          source: "byok",
-        },
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        response: aiErrorResponse(
-          503,
-          error instanceof ByokCryptoError
-            ? error.message
-            : "Your saved API key couldn't be read. Please re-enter it in Settings.",
-        ),
-      };
-    }
-  }
-  const { primary, fallback } = geminiModels();
-  return {
-    ok: true,
-    credentials: {
-      apiKey: process.env.GEMINI_API_KEY?.trim() ?? "",
-      primaryModel: primary,
-      fallbackModel: fallback,
-      source: "platform",
-    },
-  };
-}
 
 /**
  * Authenticate, load the owned project, and enforce the daily cap.
@@ -159,27 +98,17 @@ export async function requireAiContext(
       response: aiErrorResponse(404, "Project not found."),
     };
 
-  const resolved = await resolveAiCredentials(supabase, user.id);
-  if (!resolved.ok) return resolved;
-  const dailyLimit =
-    resolved.credentials.source === "byok"
-      ? DAILY_AI_LIMIT_BYOK
-      : DAILY_AI_LIMIT;
-
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
+  // Fair-use cap: the platform Gemini quota is shared by all users,
+  // so each user gets a small daily allowance (see lib/ai/limits.ts).
   const { count } = await supabase
     .from("usage_records")
     .select("id", { count: "exact", head: true })
     .eq("user_id", user.id)
-    .gte("created_at", startOfDay.toISOString());
-  if ((count ?? 0) >= dailyLimit) {
+    .gte("created_at", startOfUtcDay().toISOString());
+  if (isOverDailyLimit(count ?? 0)) {
     return {
       ok: false,
-      response: aiErrorResponse(
-        429,
-        `You've reached today's AI limit (${dailyLimit} plan/generation calls). It resets tomorrow.`,
-      ),
+      response: aiErrorResponse(429, dailyLimitMessage()),
     };
   }
 
@@ -189,7 +118,6 @@ export async function requireAiContext(
       supabase,
       userId: user.id,
       project: project as AiProject,
-      credentials: resolved.credentials,
     },
   };
 }
@@ -204,8 +132,7 @@ export async function recordUsage(
     user_id: ctx.userId,
     project_id: ctx.project.id,
     kind,
-    // usage_records has no metadata column; note credential source here.
-    model: usage?.model ? `${usage.model} [${ctx.credentials.source}]` : null,
+    model: usage?.model ?? null,
     input_tokens: usage?.inputTokens ?? null,
     output_tokens: usage?.outputTokens ?? null,
     success,

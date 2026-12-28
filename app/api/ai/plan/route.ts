@@ -47,7 +47,6 @@ export async function POST(request: Request) {
       }),
       schema: planSchema,
       maxOutputTokens: 4096,
-      credentials: ctx.credentials,
     });
 
     const { error } = await ctx.supabase

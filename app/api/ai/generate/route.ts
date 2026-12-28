@@ -63,7 +63,6 @@ export async function POST(request: Request) {
       }),
       schema: generatedFilesSchema,
       maxOutputTokens: 32768,
-      credentials: ctx.credentials,
     });
 
     const { files, notes } = sanitizePackageJson(data.files);

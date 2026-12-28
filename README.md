@@ -34,10 +34,10 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   react, react-dom, lucide-react), saved to `project_files` with a
   version snapshot, conversation log and usage record. Free-tier aware:
   primary model with automatic fallback on quota, honest quota/error
-  states, per-user daily cap. Setup: [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md).
-  **BYOK**: users can save their own Gemini key in Settings (verified,
-  AES-256-GCM encrypted at rest, decrypted only server-side) to generate
-  on their own quota/models; otherwise the shared platform quota applies.
+  states, fair per-user daily cap (6 AI calls/user/day) so one user
+  can't drain the shared free quota. Setup:
+  [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md). (BYOK — users
+  bringing their own API key — is planned for later.)
 - Cross-user RLS verification script + guide:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
   (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
