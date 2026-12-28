@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Eye } from "lucide-react";
 import { DashboardShell } from "@/components/dashboard/shell";
 import { AiPanel } from "@/components/projects/ai-panel";
 import { isAiConfigured } from "@/lib/ai/gemini";
@@ -12,6 +12,7 @@ import {
   ProjectForm,
   StatusBadge,
 } from "@/components/projects/project-ui";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { requireDashboardUser } from "@/lib/dashboard-user";
 import {
@@ -85,6 +86,14 @@ export default async function ProjectPage({
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
+          {files.length > 0 && (
+            <Button asChild variant="mint">
+              <Link href={`/dashboard/projects/${project.id}/workspace`}>
+                <Eye className="size-4" aria-hidden="true" />
+                Open workspace / Preview
+              </Link>
+            </Button>
+          )}
           <DuplicateProjectButton projectId={project.id} />
           <DeleteProjectButton projectId={project.id} projectName={project.name} />
         </div>

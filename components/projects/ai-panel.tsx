@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
+  Eye,
   FileCode2,
   Loader2,
   RefreshCw,
@@ -295,9 +297,15 @@ export function AiPanel({
             </ul>
             <p className="mt-3 text-sm text-muted-foreground">
               These are real React/TypeScript files saved to your project.
-              Live preview and code editing arrive in{" "}
-              <strong className="text-foreground">Milestone 4</strong>.
+              Open the workspace to see a live preview beside the code —
+              edits preview instantly and save as a new version.
             </p>
+            <Button asChild variant="mint" className="mt-4">
+              <Link href={`/dashboard/projects/${projectId}/workspace`}>
+                <Eye className="size-4" aria-hidden="true" />
+                Open workspace / Preview
+              </Link>
+            </Button>
           </div>
         )}
       </CardContent>

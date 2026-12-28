@@ -9,7 +9,7 @@ It is a portfolio project built phase by phase to a production standard:
 no fake features, no feature shown as working before it actually works.
 The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
 
-## Status: Milestone 3 — Gemini planning and generation
+## Status: Milestone 4 — workspace with live preview and code editor
 
 Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
 
@@ -40,20 +40,24 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   Setup:
   [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md). (BYOK — users
   bringing their own API key — is planned for later.)
+- **Workspace** (Milestone 4): `/dashboard/projects/[id]/workspace`
+  — three panels on desktop (file tree, Monaco code editor, live
+  preview), Preview/Code/Files tabs on mobile, desktop/tablet/mobile
+  preview widths, preview refresh. Preview runs in Sandpack's
+  isolated iframe (generated code never runs in the app context or
+  on the server); editor edits preview live and **Save changes**
+  persists them owner-scoped with the same path/dependency
+  validation as generation, as a new version snapshot.
 - Cross-user RLS verification script + guide:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
   (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
 
 **What's next:**
 
-- **Milestone 4** — three-panel workspace: file explorer, Monaco
-  editor, Sandpack live preview.
-- Later milestones: three-panel workspace (file explorer, Monaco editor,
-  Sandpack preview), AI editing with a repair loop, version
+- **Milestone 5** — AI editing engine: context-aware chat edits with
+  a repair loop.
+- Later milestones: visual element selection, assets, version
   compare/restore, ZIP export, production hardening.
-
-The editing workspace (live preview + code editor) is Milestone 4 —
-the project page says so plainly instead of faking a preview.
 
 ## Run locally
 
