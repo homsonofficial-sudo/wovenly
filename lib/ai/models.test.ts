@@ -70,7 +70,7 @@ describe("model catalog", () => {
     expect(isModelChoice(undefined)).toBe(false);
   });
 
-  it("orders chosen first, rest in default order, no duplicates", () => {
+  it("auto orders the full chain; a specific choice is strict (only itself)", () => {
     expect(orderedModelIds("auto")).toEqual([
       "gemini-flash",
       "gemini-flash-lite",
@@ -79,17 +79,8 @@ describe("model catalog", () => {
     ]);
     expect(orderedModelIds()).toEqual(orderedModelIds("auto"));
     for (const id of MODEL_CHOICE_IDS) {
-      const order = orderedModelIds(id);
-      expect(new Set(order).size).toBe(order.length);
-      expect(order).toHaveLength(4);
-      if (id !== "auto") expect(order[0]).toBe(id);
+      if (id !== "auto") expect(orderedModelIds(id)).toEqual([id]);
     }
-    expect(orderedModelIds("glm-free")).toEqual([
-      "glm-free",
-      "gemini-flash",
-      "gemini-flash-lite",
-      "nemotron-super",
-    ]);
   });
 
   it("reports per-model configured state from env", () => {
@@ -106,10 +97,12 @@ describe("model catalog", () => {
     );
   });
 
-  it("builds fallback notices naming chosen and actual models", () => {
+  it("fallback notice is Auto-only; strict choice never has one", () => {
     expect(
-      fallbackNotice({ choice: "nemotron-super", usedFallback: false }),
+      fallbackNotice({ choice: "auto", usedFallback: false }),
     ).toBeNull();
+    // Even if a caller claimed a fallback, a specific choice is
+    // strict — there is no other model to name.
     expect(
       fallbackNotice({
         choice: "gemini-flash",
@@ -117,21 +110,14 @@ describe("model catalog", () => {
         actualChoice: "nemotron-super",
         actualModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
       }),
-    ).toContain("Gemini 3.8 Flash was busy");
-    expect(
-      fallbackNotice({
-        choice: "gemini-flash",
-        usedFallback: true,
-        actualChoice: "nemotron-super",
-        actualModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      }),
-    ).toContain("NVIDIA Nemotron 3.5 Lightning");
+    ).toBeNull();
     expect(
       fallbackNotice({
         choice: "auto",
         usedFallback: true,
         actualChoice: "glm-free",
         actualModel: "recursive/flint-v1.1:free",
+        reason: "overloaded",
       }),
     ).toContain("Flint 1.1 (free)");
   });
@@ -155,26 +141,37 @@ function recordingClients(calls: string[], failModels: Set<string>) {
 
 describe("user-chosen model chain order", () => {
   it.each(MODEL_CHOICE_IDS)(
-    "choice %s tries models in catalog order",
+    "choice %s: auto walks the chain, specific retries only itself 3x",
     async (choice: ModelChoiceId) => {
       const calls: string[] = [];
       const allModels = new Set(Object.values(MODEL_BY_CHOICE));
       const clients = recordingClients(calls, allModels);
-      await expect(
-        generateJson({
-          systemInstruction: "s",
-          prompt: "p",
-          schema: planSchema,
-          maxOutputTokens: 100,
-          modelChoice: choice,
-          env: ALL_ENV,
-          overloadRetryDelayMs: 0,
-          ...clients,
-        }),
-      ).rejects.toBeTruthy();
-      expect(calls).toEqual(
-        orderedModelIds(choice).map((id) => MODEL_BY_CHOICE[id]),
-      );
+      const attempt = generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        modelChoice: choice,
+        env: ALL_ENV,
+        overloadRetryDelayMs: 0,
+        ...clients,
+      });
+      if (choice === "auto") {
+        await expect(attempt).rejects.toBeTruthy();
+        expect(calls).toEqual(
+          orderedModelIds(choice).map((id) => MODEL_BY_CHOICE[id]),
+        );
+      } else {
+        await expect(attempt).rejects.toThrow(
+          /couldn't answer after 3 attempts \(out of free quota\)\. Pick Auto or another model, or try again\./,
+        );
+        // Same model three times; no other provider ever called.
+        expect(calls).toEqual([
+          MODEL_BY_CHOICE[choice],
+          MODEL_BY_CHOICE[choice],
+          MODEL_BY_CHOICE[choice],
+        ]);
+      }
     },
   );
 
@@ -198,12 +195,23 @@ describe("user-chosen model chain order", () => {
     expect(result.usage.model).toBe(MODEL_BY_CHOICE["nemotron-super"]);
   });
 
-  it("chosen model busy -> next in default order answers, notice names both", async () => {
+  it("strict choice retries the same model, then succeeds — no switching", async () => {
     const calls: string[] = [];
-    const clients = recordingClients(
-      calls,
-      new Set([MODEL_BY_CHOICE["glm-free"]]),
-    );
+    const clients = recordingClients(calls, new Set());
+    let flintAttempts = 0;
+    const openRouterClient: GeminiClient = {
+      generate: vi.fn(async ({ model }: { model: string }) => {
+        calls.push(model);
+        flintAttempts++;
+        if (flintAttempts < 3) {
+          throw Object.assign(new Error("503 overloaded"), { status: 503 });
+        }
+        return {
+          text: JSON.stringify(validPlan),
+          usage: { model, inputTokens: 10, outputTokens: 20 },
+        };
+      }),
+    };
     const result = await generateJson({
       systemInstruction: "s",
       prompt: "p",
@@ -211,16 +219,115 @@ describe("user-chosen model chain order", () => {
       maxOutputTokens: 100,
       modelChoice: "glm-free",
       env: ALL_ENV,
-      ...clients,
+      overloadRetryDelayMs: 0,
+      client: clients.client,
+      nvidiaClient: clients.nvidiaClient,
+      openRouterClient,
     });
     expect(calls).toEqual([
       MODEL_BY_CHOICE["glm-free"],
+      MODEL_BY_CHOICE["glm-free"],
+      MODEL_BY_CHOICE["glm-free"],
+    ]);
+    expect(result.usedFallback).toBe(false);
+    expect(result.fallbackNotice).toBeNull();
+    expect(result.actualModelChoice).toBe("glm-free");
+  });
+
+  it("strict invalid output: repair retries count within the 3 attempts", async () => {
+    const calls: string[] = [];
+    const prompts: string[] = [];
+    const clients = recordingClients(calls, new Set());
+    let attempts = 0;
+    const openRouterClient: GeminiClient = {
+      generate: vi.fn(
+        async ({ model, prompt }: { model: string; prompt: string }) => {
+          calls.push(model);
+          prompts.push(prompt);
+          attempts++;
+          return {
+            text: attempts < 3 ? "not json at all" : JSON.stringify(validPlan),
+            usage: { model, inputTokens: 10, outputTokens: 20 },
+          };
+        },
+      ),
+    };
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "original prompt",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      modelChoice: "glm-free",
+      env: ALL_ENV,
+      overloadRetryDelayMs: 0,
+      client: clients.client,
+      nvidiaClient: clients.nvidiaClient,
+      openRouterClient,
+    });
+    expect(attempts).toBe(3);
+    expect(new Set(calls)).toEqual(new Set([MODEL_BY_CHOICE["glm-free"]]));
+    expect(prompts[0]).toBe("original prompt");
+    expect(prompts[1]).toContain("previous response was rejected");
+    expect(prompts[2]).toContain("previous response was rejected");
+    expect(result.actualModelChoice).toBe("glm-free");
+    expect(result.fallbackNotice).toBeNull();
+  });
+
+  it("strict choice exhausting invalid output errors naming model + reason", async () => {
+    const calls: string[] = [];
+    const clients = recordingClients(calls, new Set());
+    const openRouterClient: GeminiClient = {
+      generate: vi.fn(async ({ model }: { model: string }) => {
+        calls.push(model);
+        return {
+          text: "still not json",
+          usage: { model, inputTokens: 10, outputTokens: 20 },
+        };
+      }),
+    };
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        modelChoice: "glm-free",
+        env: ALL_ENV,
+        overloadRetryDelayMs: 0,
+        client: clients.client,
+        nvidiaClient: clients.nvidiaClient,
+        openRouterClient,
+      }),
+    ).rejects.toThrow(
+      "Flint 1.1 (free) couldn't answer after 3 attempts (returned unusable output). Pick Auto or another model, or try again.",
+    );
+    expect(calls).toHaveLength(3);
+    expect(new Set(calls)).toEqual(new Set([MODEL_BY_CHOICE["glm-free"]]));
+  });
+
+  it("auto still falls back across models with a notice", async () => {
+    const calls: string[] = [];
+    const clients = recordingClients(
+      calls,
+      new Set([MODEL_BY_CHOICE["gemini-flash"]]),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      modelChoice: "auto",
+      env: ALL_ENV,
+      overloadRetryDelayMs: 0,
+      ...clients,
+    });
+    expect(calls).toEqual([
       MODEL_BY_CHOICE["gemini-flash"],
+      MODEL_BY_CHOICE["gemini-flash-lite"],
     ]);
     expect(result.usedFallback).toBe(true);
-    expect(result.actualModelChoice).toBe("gemini-flash");
-    expect(result.fallbackNotice).toContain("Flint 1.1 (free) was busy");
-    expect(result.fallbackNotice).toContain("Gemini 3.8 Flash");
+    expect(result.actualModelChoice).toBe("gemini-flash-lite");
+    expect(result.fallbackNotice).toContain("Gemini 3.5 Flash-Lite");
   });
 
   it("unconfigured chosen model errors clearly, naming the model", async () => {

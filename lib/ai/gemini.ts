@@ -30,11 +30,12 @@ import {
  * free endpoints (NVIDIA_MODEL, default
  * nvidia/nemotron-3.5-lightning-30b-a3b, ~40 req/min ceiling) when
  * NVIDIA_API_KEY is set -> OpenRouter free models (OPENROUTER_MODEL,
- * default recursive/flint-v1.1:free with provider-side free-model fallbacks,
- * ~50 req/day) when OPENROUTER_API_KEY is set.
- * Quota/overload/timeout advances the chain.
- * Invalid output gets one repair retry per provider with the
- * validation error fed back, then the failure is surfaced honestly.
+ * default recursive/flint-v1.1:free with provider-side free-model
+ * fallbacks in Auto mode, ~50 req/day) when OPENROUTER_API_KEY is set.
+ * Auto: quota/overload/timeout advances the chain; invalid output
+ * gets one repair retry per provider. A specific user choice is
+ * strict: only that model, up to 3 attempts total (repair retries
+ * count as attempts), never another model.
  * Planning uses JSON (generateJson); website generation uses plain
  * text in a delimiter file format (generateText + lib/ai/parse-files)
  * because multi-file code inside one JSON string breaks on escaping
@@ -81,6 +82,12 @@ export interface GeminiClient {
     /** "json" forces JSON output mode; "text" leaves output plain. */
     format: AiFormat;
     signal: AbortSignal;
+    /**
+     * False for a strict user choice: providers with their own
+     * model-fallback routing (OpenRouter `models` array) must try
+     * only the requested model. Defaults to true (Auto).
+     */
+    allowProviderFallback?: boolean;
   }): Promise<GeminiCallResult>;
 }
 
@@ -297,6 +304,9 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
  * real budget guard; this only stops pathological fast-error loops.
  */
 const MAX_CALLS = 8;
+/** Strict user choice: same model only, at most this many attempts. */
+const STRICT_MAX_ATTEMPTS = 3;
+const STRICT_RETRY_BACKOFF_MS = 2_000;
 /** A repair/advance retry needs at least this much deadline left. */
 const MIN_RETRY_REMAINING_MS = 5_000;
 /**
@@ -329,7 +339,10 @@ async function callWithTimeout(
 }
 
 export interface GenerateOptions {
-  /** User's model choice; chosen model runs first, rest fall back. */
+  /**
+   * User's model choice. "auto" (default) falls back across models;
+   * a specific model is strict — only it is tried, up to 3 attempts.
+   */
   modelChoice?: ModelChoiceId;
   systemInstruction: string;
   prompt: string;
@@ -342,7 +355,10 @@ export interface GenerateOptions {
   openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
-  /** Injectable for tests; defaults to OVERLOAD_RETRY_BACKOFF_MS. */
+  /**
+   * Injectable for tests: retry backoff for Gemini overload (Auto)
+   * and strict same-model retries. Defaults per path.
+   */
   overloadRetryDelayMs?: number;
 }
 
@@ -372,7 +388,7 @@ export interface GenerateResult<T> {
   requestedModel: ModelChoiceId;
   /** Catalog id of the model that actually answered. */
   actualModelChoice: ConcreteModelId;
-  /** Notice naming chosen vs actual model when a fallback answered. */
+  /** Auto-only notice when a fallback answered; null in strict mode. */
   fallbackNotice: string | null;
 }
 
@@ -525,17 +541,53 @@ function finalChainError(
 }
 
 /**
+ * Final failure for a strict user choice: only the chosen model was
+ * tried, so name it, the attempts actually made, and the plain-words
+ * reason — never claim another model was or will be used.
+ */
+function finalStrictError(
+  choice: ConcreteModelId,
+  failures: StepFailure[],
+  attempts: number,
+  model: string,
+): AiError {
+  const summary = failures.length > 0 ? formatStepFailures(failures) : null;
+  if (summary) {
+    console.error(`[wovenly-ai] strict choice failed: ${summary}`);
+  }
+  const last = failures[failures.length - 1];
+  const kind: AiErrorKind =
+    last?.kind === "quota"
+      ? "quota"
+      : last?.kind === "timeout"
+        ? "timeout"
+        : last?.kind === "invalid_output"
+          ? "invalid_output"
+          : "upstream";
+  const reason = last ? friendlyFailureReason(last.kind) : "unavailable";
+  const noun = attempts === 1 ? "attempt" : "attempts";
+  return new AiError(
+    kind,
+    `${modelLabel(choice)} couldn't answer after ${attempts} ${noun} (${reason}). Pick Auto or another model, or try again.`,
+    model,
+  );
+}
+
+/**
  * Shared provider chain for JSON (planning) and text (generation).
  * - No provider key configured -> AiError not_configured (no network call).
- * - Chain: user's chosen model first (default Auto = Gemini primary
- *   -> Gemini fallback -> NVIDIA Nemotron (if
- *   key set) -> OpenRouter free (if key set; each skipped silently
- *   when unconfigured). Quota/timeout on one step advances
- *   to the next; a Gemini 503 overload first retries the same step once
- *   after ~3s backoff (deadline permitting), then advances.
- * - Invalid output -> one repair retry on the same provider feeding the
- *   validation problem back; still invalid -> advance to next provider
- *   with the original prompt. At most MAX_CALLS model calls total.
+ * - Auto chain: Gemini primary -> Gemini fallback -> NVIDIA Nemotron
+ *   (if key set) -> OpenRouter free (if key set; each skipped silently
+ *   when unconfigured). Any provider error advances to the next step;
+ *   a Gemini 503 overload first retries the same step once after ~3s
+ *   backoff (deadline permitting), then advances. Invalid output ->
+ *   one repair retry on the same provider, then advance with the
+ *   original prompt. At most MAX_CALLS model calls total.
+ * - Strict choice (specific model): only that step exists. Every
+ *   failure kind (quota/overload/timeout/empty/upstream/invalid
+ *   output) retries the SAME model after ~2s backoff, deadline
+ *   permitting, up to STRICT_MAX_ATTEMPTS calls total — a repair
+ *   retry for invalid output counts as one of those attempts.
  */
 async function runAiChain<T>(
   options: GenerateOptions & {
@@ -597,9 +649,11 @@ async function runAiChain<T>(
       `${modelLabel(modelChoice)} isn't configured on the server yet — its provider API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.`,
     );
   }
-  // Chosen model first, remaining models in default order; dedupe
-  // identical provider+model steps (env can point both Gemini slots
-  // at the same model).
+  const strict = modelChoice !== "auto";
+  // Auto: every configured model in default order. Strict: only the
+  // chosen model (orderedModelIds returns just it). Dedupe identical
+  // provider+model steps (env can point both Gemini slots at the
+  // same model).
   const steps: ChainStep[] = [];
   for (const choiceId of orderedModelIds(modelChoice)) {
     const step = available.find((s) => s.choiceId === choiceId);
@@ -614,8 +668,10 @@ async function runAiChain<T>(
     steps.push(step);
   }
   if (modelChoice !== "auto" && steps.length > 0) {
-    // The user explicitly picked this model: give it a longer leash
-    // than its fail-fast fallback slot (deadline still caps total).
+    // The user explicitly picked this model: give each attempt a
+    // longer leash than its fail-fast Auto slot. The overall deadline
+    // still caps total time, so a slow first attempt can leave fewer
+    // than 3 attempts — the error reports attempts actually made.
     const chosenFloorMs = options.format === "text" ? 40_000 : 35_000;
     steps[0] = {
       ...steps[0],
@@ -638,8 +694,23 @@ async function runAiChain<T>(
   let prompt = options.prompt;
   let lastInvalidText = "";
   let lastProblem = "";
+  const maxCalls = strict ? STRICT_MAX_ATTEMPTS : MAX_CALLS;
+  let attemptsMade = 0;
+  /**
+   * Strict retry gate: same model again after ~2s, only while an
+   * attempt and some deadline remain. Returns false when exhausted.
+   */
+  const strictRetryBackoff = async (): Promise<boolean> => {
+    if (!strict || attemptsMade >= STRICT_MAX_ATTEMPTS) return false;
+    const remainingMs = timeouts.deadlineMs - (Date.now() - startedAt);
+    if (remainingMs <= 1_000) return false;
+    const delayMs =
+      options.overloadRetryDelayMs ?? STRICT_RETRY_BACKOFF_MS;
+    await sleep(Math.min(delayMs, Math.max(0, remainingMs - 1_000)));
+    return true;
+  };
 
-  for (let call = 0; call < MAX_CALLS; call++) {
+  for (let call = 0; call < maxCalls; call++) {
     const step = steps[stepIndex];
     let timeoutMs = options.timeoutMs ?? step.timeoutMs;
     if (!options.timeoutMs) {
@@ -649,6 +720,14 @@ async function runAiChain<T>(
           new Error("chain deadline reached"),
           { name: "AbortError" },
         );
+        if (strict) {
+          throw finalStrictError(
+            modelChoice as ConcreteModelId,
+            failures,
+            attemptsMade,
+            step.model,
+          );
+        }
         failures.push(
           classifyStepFailure(step, deadlineError, Date.now() - startedAt),
         );
@@ -659,6 +738,7 @@ async function runAiChain<T>(
 
     let result: GeminiCallResult;
     const callStartedAt = Date.now();
+    attemptsMade++;
     try {
       result = await callWithTimeout(
         step.client,
@@ -669,6 +749,7 @@ async function runAiChain<T>(
           maxOutputTokens: options.maxOutputTokens,
           format: options.format,
           signal: new AbortController().signal,
+          allowProviderFallback: !strict,
         },
         timeoutMs,
       );
@@ -677,6 +758,17 @@ async function runAiChain<T>(
       failures.push(
         classifyStepFailure(step, error, Date.now() - callStartedAt),
       );
+      if (strict) {
+        // Strict choice: retry the SAME model on any failure kind
+        // (quota/overload/timeout/empty/upstream), never switch.
+        if (await strictRetryBackoff()) continue;
+        throw finalStrictError(
+          modelChoice as ConcreteModelId,
+          failures,
+          attemptsMade,
+          step.model,
+        );
+      }
       const remainingMs = timeouts.deadlineMs - (Date.now() - startedAt);
       if (
         step.provider === "gemini" &&
@@ -696,10 +788,10 @@ async function runAiChain<T>(
         );
         continue;
       }
-      // Any provider error advances the chain when steps remain:
-      // 401 (rotated key), 404 (renamed free model) and 400 must
-      // fall back like quota/overload/timeout do, per the picker
-      // promise. Diagnostics keep the real reason.
+      // Auto: any provider error advances the chain when steps
+      // remain — 401 (rotated key), 404 (renamed free model) and 400
+      // fall back like quota/overload/timeout. Diagnostics keep the
+      // real reason.
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
@@ -711,8 +803,9 @@ async function runAiChain<T>(
 
     if (!result.text.trim()) {
       // Empty response (reasoning tokens ate the budget, safety block,
-      // overloaded free model): retryable, advance the chain rather
-      // than wasting a repair retry on nothing.
+      // overloaded free model): retryable. Auto advances the chain;
+      // strict retries the same model. Never a repair retry on
+      // nothing.
       const emptyError = Object.assign(
         new Error(`${step.model} returned an empty response`),
         { status: 503 },
@@ -721,6 +814,15 @@ async function runAiChain<T>(
       failures.push(
         classifyStepFailure(step, emptyError, Date.now() - callStartedAt),
       );
+      if (strict) {
+        if (await strictRetryBackoff()) continue;
+        throw finalStrictError(
+          modelChoice as ConcreteModelId,
+          failures,
+          attemptsMade,
+          step.model,
+        );
+      }
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
@@ -732,7 +834,7 @@ async function runAiChain<T>(
 
     const validated = options.validate(result.text);
     if (validated.ok) {
-      const usedFallback = stepIndex > 0;
+      const usedFallback = !strict && stepIndex > 0;
       return {
         data: validated.data,
         usage: result.usage,
@@ -763,6 +865,28 @@ async function runAiChain<T>(
 
     const retryRemainingMs =
       timeouts.deadlineMs - (Date.now() - startedAt);
+    if (strict) {
+      // Repair retry on the SAME model; it counts as one of the 3
+      // attempts. Prompt is rebuilt from the original each time so
+      // repair instructions never nest.
+      failures.push(invalidFailure);
+      if (await strictRetryBackoff()) {
+        prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
+        continue;
+      }
+      console.error(
+        `[wovenly-ai] invalid_output model=${step.model} problem=${lastProblem} ` +
+          `length=${lastInvalidText.length} ` +
+          `head=${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 200)))} ` +
+          `tail=${JSON.stringify(sanitizeForLog(lastInvalidText.slice(-200)))}`,
+      );
+      throw finalStrictError(
+        modelChoice as ConcreteModelId,
+        failures,
+        attemptsMade,
+        step.model,
+      );
+    }
     if (
       !repairedOnStep &&
       call < MAX_CALLS - 1 &&
@@ -806,6 +930,14 @@ async function runAiChain<T>(
     );
   }
   // Unreachable (loop always returns or throws), keeps TypeScript honest.
+  if (strict) {
+    throw finalStrictError(
+      modelChoice as ConcreteModelId,
+      failures,
+      attemptsMade,
+      steps[stepIndex].model,
+    );
+  }
   throw new AiError(
     "invalid_output",
     "The AI returned unusable output.",

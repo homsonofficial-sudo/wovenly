@@ -487,6 +487,36 @@ describe("createOpenRouterClient", () => {
     expect(body.messages).toHaveLength(2);
   });
 
+  it("strict choice sends only the chosen model (no provider fallback)", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "recursive/flint-v1.1:free",
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: { prompt_tokens: 1, completion_tokens: 2 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createOpenRouterClient("k", fetchFn as never);
+    await client.generate({
+      model: "recursive/flint-v1.1:free",
+      systemInstruction: "s",
+      prompt: "p",
+      maxOutputTokens: 10,
+      format: "json",
+      signal: new AbortController().signal,
+      allowProviderFallback: false,
+    });
+    const [, init] = fetchFn.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("recursive/flint-v1.1:free");
+    expect(body.models).toEqual(["recursive/flint-v1.1:free"]);
+  });
+
   it("throws with status preserved on API errors", async () => {
     const fetchFn = vi.fn(async () =>
       new Response(

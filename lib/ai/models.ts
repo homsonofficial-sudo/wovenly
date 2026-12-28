@@ -3,11 +3,10 @@ import { z } from "zod";
 /**
  * User-selectable AI models (shared client/server catalog).
  *
- * "auto" runs the recommended fallback chain. A specific choice runs
- * FIRST; if it is busy / out of quota / returns unusable output, the
- * remaining models follow in default chain order so a request still
- * succeeds whenever any free provider can answer. The UI surfaces a
- * fallback notice naming both models when that happens.
+ * "auto" runs the recommended fallback chain. A specific choice is
+ * strict: only that model is tried (up to 3 attempts), never another
+ * model. The UI says so in the picker hint, and a strict failure
+ * names the chosen model instead of silently switching.
  *
  * This module is client-safe: it holds labels/descriptions only,
  * never keys. Availability is checked server-side from env (see
@@ -102,15 +101,15 @@ export function modelLabel(id: ModelChoiceId): string {
 }
 
 /**
- * Concrete models in the order they should be tried for a choice:
- * the chosen model first, then the rest in default order, deduped.
- * "auto" is just the default order.
+ * Concrete models to try for a choice. "auto" is the full default
+ * fallback order; a specific choice is strict and returns only that
+ * model (the chain retries it, never switches).
  */
 export function orderedModelIds(
   choice: ModelChoiceId = DEFAULT_MODEL_CHOICE,
 ): ConcreteModelId[] {
   if (choice === "auto") return [...DEFAULT_MODEL_ORDER];
-  return [choice, ...DEFAULT_MODEL_ORDER.filter((id) => id !== choice)];
+  return [choice];
 }
 
 /**
@@ -141,9 +140,10 @@ export function isModelConfigured(
 }
 
 /**
- * Human notice when a fallback model actually answered, naming the
- * chosen and actual models. Null when the first-choice model served
- * the request (nothing to explain).
+ * Human notice when an Auto fallback model actually answered. Null
+ * for a specific (strict) choice — that model is the only one tried,
+ * so there is never a fallback to explain — and when Auto's first
+ * model served the request.
  */
 export function fallbackNotice(input: {
   choice: ModelChoiceId;
@@ -155,15 +155,11 @@ export function fallbackNotice(input: {
   /** Why the first-choice model failed (sanitized, short). */
   reason?: string | null;
 }): string | null {
-  if (!input.usedFallback) return null;
+  if (!input.usedFallback || input.choice !== "auto") return null;
   const actualLabel = input.actualChoice
     ? modelLabel(input.actualChoice)
     : null;
   const actual = actualLabel ?? "a fallback model";
-  if (input.choice === "auto") {
-    const why = input.reason ? ` (first choice ${input.reason})` : "";
-    return `A fallback AI model was used: ${actual}${why}.`;
-  }
-  const why = input.reason ? ` (${input.reason})` : "";
-  return `${modelLabel(input.choice)} was busy${why}, so ${actual} was used instead.`;
+  const why = input.reason ? ` (first choice ${input.reason})` : "";
+  return `A fallback AI model was used: ${actual}${why}.`;
 }

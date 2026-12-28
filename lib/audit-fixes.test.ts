@@ -141,17 +141,28 @@ describe("hourly guard + auto-rename + notice", () => {
     expect(isPromptDerivedName("Untitled website", prompt)).toBe(true);
     expect(isPromptDerivedName("My Assam Tours", prompt)).toBe(false);
   });
-  it("fallback notice is friendly, no slugs", () => {
+  it("fallback notice is Auto-only, friendly, no slugs", () => {
+    // Strict choice: never a fallback notice (no switching).
+    expect(
+      fallbackNotice({
+        choice: "nemotron-super",
+        usedFallback: true,
+        actualChoice: "gemini-flash-lite",
+        actualModel: "gemini-3.5-flash-lite",
+        reason: "timed out",
+      }),
+    ).toBeNull();
     const notice = fallbackNotice({
-      choice: "nemotron-super",
+      choice: "auto",
       usedFallback: true,
       actualChoice: "gemini-flash-lite",
       actualModel: "gemini-3.5-flash-lite",
       reason: "timed out",
     });
     expect(notice).toBe(
-      "NVIDIA Nemotron 3.5 Lightning was busy (timed out), so Gemini 3.5 Flash-Lite was used instead.",
+      "A fallback AI model was used: Gemini 3.5 Flash-Lite (first choice timed out).",
     );
+    expect(notice).not.toContain("gemini-3.5-flash-lite");
   });
 });
 

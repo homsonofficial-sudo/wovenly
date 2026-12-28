@@ -7,9 +7,10 @@ import type { GeminiCallResult, GeminiClient } from "./gemini";
  * it is never sent to the browser, logged, or included in errors.
  * Default model is a specific strong free coding model, NOT the
  * "openrouter/free" router — live, the router returned empty
- * responses. The request also sends OpenRouter's `models` array so
- * OpenRouter itself falls back through other free models when the
- * primary is unavailable/overloaded. The free roster rotates, so
+ * responses. In Auto mode the request also sends OpenRouter's
+ * `models` array so OpenRouter itself falls back through other free
+ * models when the primary is unavailable/overloaded; a strict user
+ * choice disables that (models: [chosen] only). The roster rotates, so
  * OPENROUTER_MODEL can override the primary without a code change.
  */
 
@@ -73,7 +74,15 @@ export function createOpenRouterClient(
   fetchFn: FetchFn = fetch,
 ): GeminiClient {
   return {
-    async generate({ model, systemInstruction, prompt, maxOutputTokens, format, signal }) {
+    async generate({
+      model,
+      systemInstruction,
+      prompt,
+      maxOutputTokens,
+      format,
+      signal,
+      allowProviderFallback = true,
+    }) {
       const response = await fetchFn(
         "https://openrouter.ai/api/v1/chat/completions",
         {
@@ -87,9 +96,10 @@ export function createOpenRouterClient(
           },
           body: JSON.stringify({
             model,
-            // Provider-side fallback: if the primary free model is
-            // down/overloaded, OpenRouter tries these in order.
-            models: openRouterModels(model),
+            // Provider-side fallback (Auto only): if the primary free
+            // model is down/overloaded, OpenRouter tries these in
+            // order. Strict choice: only the chosen model, ever.
+            models: allowProviderFallback ? openRouterModels(model) : [model],
             messages: [
               { role: "system", content: systemInstruction },
               { role: "user", content: prompt },

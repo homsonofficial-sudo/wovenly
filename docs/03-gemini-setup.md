@@ -107,11 +107,12 @@ account; varies by model and throttling is possible).
    optionally `OPENROUTER_MODEL` — default `recursive/flint-v1.1:free`, a
    specific strong free coding model. (The `openrouter/free` router
    returned empty responses live, so it is no longer the default.)
-   Each request also sends OpenRouter's `models` fallback array —
-   `prime-intellect/intellect-4:free`,
-   `nvidia/nemotron-3.5-lightning:free`, then
-   `google/gemma-4-31b-it:free` — so OpenRouter itself tries the next
-   free model when one is down. The free roster rotates: if a model
+   In Auto mode each request also sends OpenRouter's `models`
+   fallback array — `prime-intellect/intellect-4:free`,
+   `z-ai/glm-5.3:free`, then `google/gemma-4-31b-it:free` — so
+   OpenRouter itself tries the next free model when one is down.
+   Picking Flint specifically in the model picker is strict: only
+   Flint is sent, retried up to 3 times, never switched. The free roster rotates: if a model
    disappears, set `OPENROUTER_MODEL` to a current `:free` model in
    Vercel, no code change needed.
 3. Redeploy.

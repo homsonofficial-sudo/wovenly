@@ -35,7 +35,7 @@ export async function runAiEdit(
     instruction: string;
     /** What is stored as the user message in chat history. */
     userContent: string;
-    /** User's model choice (chosen first, others fall back). */
+    /** User's model choice (Auto falls back; specific model is strict). */
     model?: ModelChoiceId;
     /** Version snapshot label, e.g. `AI edit: make hero dark`. */
     versionLabel: string;
