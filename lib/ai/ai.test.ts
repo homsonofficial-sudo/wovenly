@@ -477,7 +477,6 @@ describe("createOpenRouterClient", () => {
       "openrouter/free",
       "prime-intellect/intellect-4:free",
       "nvidia/nemotron-3.5-lightning:free",
-      "google/gemma-4-31b-it:free",
     ]);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
@@ -707,7 +706,6 @@ describe("openRouterModels fallback list", () => {
       "z-ai/glm-5.3:free",
       "prime-intellect/intellect-4:free",
       "nvidia/nemotron-3.5-lightning:free",
-      "google/gemma-4-31b-it:free",
     ]);
     // Custom env model leads the list; duplicates are removed.
     expect(openRouterModels("custom/model:free")[0]).toBe("custom/model:free");

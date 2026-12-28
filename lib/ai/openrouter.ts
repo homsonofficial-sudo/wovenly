@@ -24,7 +24,8 @@ export const OPENROUTER_FALLBACK_MODELS = [
 
 /** Primary model first, then fallbacks, deduped. */
 export function openRouterModels(primaryModel: string): string[] {
-  return [...new Set([primaryModel, ...OPENROUTER_FALLBACK_MODELS])];
+  // OpenRouter rejects models arrays longer than 3 (verified live).
+  return [...new Set([primaryModel, ...OPENROUTER_FALLBACK_MODELS])].slice(0, 3);
 }
 
 export function openRouterModel(
