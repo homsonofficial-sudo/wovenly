@@ -26,7 +26,7 @@ three, for **Production and Preview** (the default):
 | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` |
 | `NVIDIA_API_KEY` | optional — free key from build.nvidia.com (see §3a) |
-| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (optional; this is the default) |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` (optional; this is the default) |
 | `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3b) |
 | `OPENROUTER_MODEL` | `z-ai/glm-5.3:free` (optional; this is the default) |
 
@@ -85,15 +85,16 @@ account; varies by model and throttling is possible).
    required; no payment card.** If a screen asks for a card, stop —
    you're on the wrong path.
 2. Open a Nemotron model page marked **Free Endpoint** (e.g.
-   Nemotron 3.5 Super) and click **Get API Key** / generate a
+   Nemotron 3.5 Lightning) and click **Get API Key** / generate a
    key. Copy it — it starts with `nvapi-`.
 3. Add `NVIDIA_API_KEY` in Vercel (Production + Preview), never in
    chat or the repo. Optionally `NVIDIA_MODEL` — default
-   `nvidia/nemotron-3.5-super-vl-120b-a12b` (best quality/speed
-   balance for code generation: SWE-bench 71, 12B active params).
-   For maximum quality try `moonshotai/kimi-k3.1-pro` or
-   `nvidia/nemotron-3-ultra-550b-a55b` (slower); for maximum speed
-   `nvidia/nemotron-3.5-lightning-30b-a3b`. Only models
+   `nvidia/nemotron-3.5-lightning-30b-a3b` (fast: 3B active
+   params; the larger Super VL timed out at 25s on code edits in
+   live testing 2026-12-28, even with thinking disabled).
+   For maximum quality try `moonshotai/kimi-k3.1-pro`,
+   `nvidia/nemotron-3-ultra-550b-a55b`, or
+   `nvidia/nemotron-3.5-super-vl-120b-a12b` (all slower). Only models
    marked Free Endpoint are free — catalog membership alone doesn't
    mean free access.
 4. Redeploy.

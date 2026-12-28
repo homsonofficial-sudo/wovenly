@@ -17,7 +17,7 @@ import type { GeminiCallResult, GeminiClient } from "./gemini";
  * nvidia/nemotron-3-ultra-550b-a55b for quality over speed.
  */
 
-export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
 
 export function nvidiaModel(
   env: Record<string, string | undefined> = process.env,

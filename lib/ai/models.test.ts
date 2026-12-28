@@ -42,7 +42,7 @@ const ALL_ENV = {
 const MODEL_BY_CHOICE: Record<ConcreteModelId, string> = {
   "gemini-flash": "gemini-3.8-flash",
   "gemini-flash-lite": "gemini-3.5-flash-lite",
-  "nemotron-super": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "nemotron-super": "nvidia/nemotron-3.5-lightning-30b-a3b",
   "glm-free": "z-ai/glm-5.3:free",
 };
 
@@ -115,7 +115,7 @@ describe("model catalog", () => {
         choice: "gemini-flash",
         usedFallback: true,
         actualChoice: "nemotron-super",
-        actualModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        actualModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
       }),
     ).toContain("Gemini 3.8 Flash was busy");
     expect(
@@ -123,9 +123,9 @@ describe("model catalog", () => {
         choice: "gemini-flash",
         usedFallback: true,
         actualChoice: "nemotron-super",
-        actualModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        actualModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
       }),
-    ).toContain("NVIDIA Nemotron 3.5 Super");
+    ).toContain("NVIDIA Nemotron 3.5 Lightning");
     expect(
       fallbackNotice({
         choice: "auto",

@@ -59,9 +59,9 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   },
   {
     id: "nemotron-super",
-    label: "NVIDIA Nemotron 3.5 Super",
+    label: "NVIDIA Nemotron 3.5 Lightning",
     provider: "nvidia",
-    description: "Strong coding model with generous free limits.",
+    description: "Fast coding model with generous free limits.",
   },
   {
     id: "glm-free",

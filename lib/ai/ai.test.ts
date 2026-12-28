@@ -766,7 +766,7 @@ describe("NVIDIA Nemotron third fallback", () => {
       throw Object.assign(new Error("503 high demand"), { status: 503 });
     });
     const nvidia = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "nvidia/nemotron-3.5-super-vl-120b-a12b"),
+      okResult(JSON.stringify(validPlan), "nvidia/nemotron-3.5-lightning-30b-a3b"),
     );
     const openRouter = mockClient(async () =>
       okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
@@ -784,10 +784,10 @@ describe("NVIDIA Nemotron third fallback", () => {
     });
     expect(result.provider).toBe("nvidia");
     expect(result.usedFallback).toBe(true);
-    expect(result.usage.model).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(result.usage.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     expect(nvidia.generate).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       }),
     );
     expect(openRouter.generate).not.toHaveBeenCalled();
@@ -835,13 +835,13 @@ describe("NVIDIA Nemotron third fallback", () => {
     );
     expect(error.message).toContain("All free AI providers are busy");
     expect(error.message).toContain(
-      "nvidia/nemotron-3.5-super-vl-120b-a12b: overloaded",
+      "nvidia/nemotron-3.5-lightning-30b-a3b: overloaded",
     );
     expect(error.message).toContain("z-ai/glm-5.3:free: timeout after");
   });
 
   it("nvidiaModel defaults to Nemotron Lightning, env overrides; configured check", () => {
-    expect(nvidiaModel({})).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(nvidiaModel({})).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     expect(
       nvidiaModel({ NVIDIA_MODEL: "nvidia/nemotron-3-ultra-550b-a55b" }),
     ).toBe("nvidia/nemotron-3-ultra-550b-a55b");
@@ -855,7 +855,7 @@ describe("createNvidiaClient", () => {
     const fetchFn = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          model: "nvidia/nemotron-3.5-lightning-30b-a3b",
           choices: [{ message: { content: '{"ok":true}' } }],
           usage: { prompt_tokens: 11, completion_tokens: 22 },
         }),
@@ -864,7 +864,7 @@ describe("createNvidiaClient", () => {
     );
     const client = createNvidiaClient("nvapi-secret", fetchFn as never);
     const result = await client.generate({
-      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       systemInstruction: "sys",
       prompt: "hello",
       maxOutputTokens: 32768,
@@ -873,7 +873,7 @@ describe("createNvidiaClient", () => {
     });
     expect(result.text).toBe('{"ok":true}');
     expect(result.usage).toEqual({
-      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       inputTokens: 11,
       outputTokens: 22,
     });
@@ -886,7 +886,7 @@ describe("createNvidiaClient", () => {
       "Bearer nvapi-secret",
     );
     const body = JSON.parse(init.body as string);
-    expect(body.model).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(body.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
     expect(body.max_tokens).toBe(8_000);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
@@ -911,7 +911,7 @@ describe("createNvidiaClient", () => {
     });
     const client = createNvidiaClient("k", fetchFn as never);
     const result = await client.generate({
-      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       systemInstruction: "s",
       prompt: "p",
       maxOutputTokens: 100,
@@ -938,7 +938,7 @@ describe("createNvidiaClient", () => {
     );
     const client = createNvidiaClient("k", okFetch as never);
     await client.generate({
-      model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
       systemInstruction: "s",
       prompt: "p",
       maxOutputTokens: 100,
@@ -973,7 +973,7 @@ describe("createNvidiaClient", () => {
       vi.fn(async () =>
         new Response(
           JSON.stringify({
-            model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
             choices: [
               {
                 message: { content: null, reasoning: "thinking..." },
@@ -989,7 +989,7 @@ describe("createNvidiaClient", () => {
     let caught: unknown;
     try {
       await empty.generate({
-        model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        model: "nvidia/nemotron-3.5-lightning-30b-a3b",
         systemInstruction: "s",
         prompt: "p",
         maxOutputTokens: 100,

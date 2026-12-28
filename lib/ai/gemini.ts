@@ -28,7 +28,7 @@ import {
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
  * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron via NIM
  * free endpoints (NVIDIA_MODEL, default
- * nvidia/nemotron-3.5-super-vl-120b-a12b, ~40 req/min ceiling) when
+ * nvidia/nemotron-3.5-lightning-30b-a3b, ~40 req/min ceiling) when
  * NVIDIA_API_KEY is set -> OpenRouter free models (OPENROUTER_MODEL,
  * default z-ai/glm-5.3:free with provider-side free-model fallbacks,
  * ~50 req/day) when OPENROUTER_API_KEY is set.
