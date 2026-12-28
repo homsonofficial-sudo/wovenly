@@ -83,6 +83,11 @@ export function createNvidiaClient(
             // on very large max_tokens.
             max_tokens: Math.min(maxOutputTokens, 8_000),
             temperature: 0.7,
+            // Nemotron 3.5 is a reasoning model: with thinking on it
+            // timed out at 25s on a code edit live (2026-12-28).
+            // Disable thinking for code emission speed; output is
+            // validated/repaired by the chain either way.
+            chat_template_kwargs: { enable_thinking: false },
             // JSON mode only for planning; generation is plain text
             // in a delimiter file format. NIM supports json_object
             // on many models but not all — a 400 on the JSON-mode
