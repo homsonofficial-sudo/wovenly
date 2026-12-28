@@ -17,7 +17,11 @@ const files = [
     content:
       '<!doctype html><html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
   },
-  { path: "src/main.tsx", content: "import './styles.css';" },
+  {
+    path: "src/main.tsx",
+    content:
+      'import { createRoot } from "react-dom/client";\nimport "./styles.css";\ncreateRoot(document.getElementById("root")!).render(<App />);',
+  },
   {
     path: "src/App.tsx",
     content: "export default function App() { return null; }",

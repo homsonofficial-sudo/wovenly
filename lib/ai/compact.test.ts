@@ -99,9 +99,9 @@ describe("compact generation prompt", () => {
     const text = [
       "SUMMARY: Compact Assam site.",
       "===FILE: index.html===",
-      '<div id="root"></div><script type="module" src="/src/main.tsx"></script>',
+      '<html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>',
       "===FILE: src/main.tsx===",
-      'import "./styles.css";',
+      'import { createRoot } from "react-dom/client"; import "./styles.css"; createRoot(document.getElementById("root")!).render(<App />);',
       "===FILE: src/App.tsx===",
       "export default function App() { return <main>Assam</main>; }",
       "===FILE: src/styles.css===",

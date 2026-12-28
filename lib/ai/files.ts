@@ -55,6 +55,84 @@ export function isAllowedPath(path: string): boolean {
   return false;
 }
 
+/**
+ * Truncation guard for the four entry files. Streamed models can stop
+ * mid-file (e.g. main.tsx ending right after <React.StrictMode>) and
+ * balanced braces alone don't catch that. Returns a specific problem
+ * string, or null when the file looks complete. Shared by single-file
+ * validation and the full generated-set schema so both paths reject
+ * the same cut-off output instead of saving broken code.
+ */
+export function truncationProblem(path: string, content: string): string | null {
+  const trimmed = content.trim();
+  const truncated = (detail: string) =>
+    `${path} looks truncated (${detail}) — write the complete file, more concisely`;
+  const braceProblem = (): string | null => {
+    const opens = (content.match(/\{/g) ?? []).length;
+    const closes = (content.match(/\}/g) ?? []).length;
+    return opens === closes
+      ? null
+      : truncated(`unbalanced braces ${opens}/${closes}`);
+  };
+
+  if (path === "index.html") {
+    if (!content.includes('id="root"'))
+      return 'index.html is missing <div id="root"></div>';
+    if (!/<\/html>\s*$/i.test(trimmed))
+      return truncated("missing closing </html>");
+    return null;
+  }
+  if (path === "src/main.tsx") {
+    if (!content.includes("styles.css"))
+      return 'src/main.tsx must import "./styles.css"';
+    if (!content.includes("createRoot"))
+      return truncated("missing createRoot call");
+    if (!content.includes(".render("))
+      return truncated("missing .render( call");
+    if (
+      content.includes("<React.StrictMode>") &&
+      !content.includes("</React.StrictMode>")
+    )
+      return truncated("unclosed <React.StrictMode>");
+    if (
+      /<StrictMode>/.test(content) &&
+      !content.includes("</StrictMode>")
+    )
+      return truncated("unclosed <StrictMode>");
+    const braces = braceProblem();
+    if (braces) return braces;
+    // Rough JSX angle balance: main.tsx is a tiny known shape, so a
+    // mismatch means a tag was cut off mid-write. Arrow functions
+    // (=>) are not angle brackets.
+    const opens = (content.match(/</g) ?? []).length;
+    const closes =
+      (content.match(/>/g) ?? []).length -
+      (content.match(/=>/g) ?? []).length;
+    if (opens !== closes)
+      return truncated(`unbalanced JSX angle brackets ${opens}/${closes}`);
+    if (!/[);}]\s*$/.test(trimmed))
+      return truncated("does not end cleanly");
+    return null;
+  }
+  if (path === "src/App.tsx") {
+    if (!/export\s+default/.test(content))
+      return "src/App.tsx must default-export the App component";
+    const braces = braceProblem();
+    if (braces) return braces;
+    if (!/[};]\s*$/.test(trimmed))
+      return truncated("does not end cleanly");
+    return null;
+  }
+  if (path === "src/styles.css") {
+    const braces = braceProblem();
+    if (braces) return braces;
+    if (!trimmed.endsWith("}"))
+      return truncated("does not end with a closing }");
+    return null;
+  }
+  return null;
+}
+
 export const generatedFileSchema = z.object({
   path: z
     .string()
@@ -93,6 +171,10 @@ export const generatedFilesSchema = z
           message: `missing required file ${required}`,
         });
       }
+    }
+    for (const file of value.files) {
+      const problem = truncationProblem(file.path, file.content);
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
     }
   });
 

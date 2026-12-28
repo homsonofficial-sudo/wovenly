@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   generatedFileSchema,
   generatedFilesSchema,
+  truncationProblem,
   type GeneratedFile,
 } from "./files";
 import {
@@ -52,34 +53,13 @@ export function validateSingleFile(
       problem: `${path} is ${content.length} chars, over the ${spec.maxChars}-char budget — write it much more concisely`,
     };
   }
-  if (path === "index.html" && !content.includes('id="root"')) {
-    return { ok: false, problem: 'index.html is missing <div id="root"></div>' };
-  }
-  if (path === "src/main.tsx" && !content.includes("styles.css")) {
-    return { ok: false, problem: 'src/main.tsx must import "./styles.css"' };
-  }
-  if (path === "src/App.tsx" && !/export\s+default/.test(content)) {
-    return { ok: false, problem: "src/App.tsx must default-export the App component" };
-  }
-  // Truncation guard: streamed models can stop mid-file. Balanced
-  // braces + a proper ending catch most cut-off output so the chain
-  // repair-retry regenerates instead of saving broken code.
-  if (path.endsWith(".tsx") || path.endsWith(".css")) {
-    const opens = (content.match(/\{/g) ?? []).length;
-    const closes = (content.match(/\}/g) ?? []).length;
-    if (opens !== closes) {
-      return {
-        ok: false,
-        problem: `${path} looks truncated (unbalanced braces ${opens}/${closes}) — write the complete file, more concisely`,
-      };
-    }
-  }
-  if (path === "src/App.tsx" && !/[};]\s*$/.test(content.trim())) {
-    return {
-      ok: false,
-      problem: "src/App.tsx looks truncated (does not end cleanly) — write the complete file, more concisely",
-    };
-  }
+  // Truncation guard (shared with the full-set schema): streamed
+  // models can stop mid-file — e.g. main.tsx ending right after
+  // <React.StrictMode> — so entry files must prove completeness
+  // (createRoot/.render/closed StrictMode, </html>, closing })
+  // before anything is saved.
+  const problem = truncationProblem(path, content);
+  if (problem) return { ok: false, problem };
   const parsed = generatedFileSchema.safeParse({ path, content });
   if (!parsed.success) {
     return {

@@ -149,6 +149,66 @@ describe("single-file validation", () => {
     expect(validateSingleFile("src/App.tsx", "function App() {}").ok).toBe(false);
   });
 
+  it("rejects main.tsx truncated mid-JSX after <React.StrictMode>", () => {
+    const truncated = [
+      "// Entry point for the generated Discover Assam website.",
+      'import React from "react";',
+      'import { createRoot } from "react-dom/client";',
+      'import App from "./App";',
+      'import "./styles.css";',
+      "",
+      'createRoot(document.getElementById("root")!).render(',
+      "  <React.StrictMode>",
+    ].join("\n");
+    const result = validateSingleFile("src/main.tsx", truncated);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problem).toMatch(/truncated/);
+      expect(isSalvageablePartial(result.problem, truncated)).toBe(true);
+    }
+    // Completing it via continuation validates.
+    const completed = validateContinuedFile(
+      "src/main.tsx",
+      truncated,
+      "\n    <App />\n  </React.StrictMode>,\n);\n",
+    );
+    expect(completed.ok).toBe(true);
+    // Missing createRoot / render / unclosed StrictMode each fail.
+    expect(
+      validateSingleFile("src/main.tsx", 'import "./styles.css";').ok,
+    ).toBe(false);
+    expect(
+      validateSingleFile(
+        "src/main.tsx",
+        'import "./styles.css"; createRoot(el);',
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("rejects truncated index.html and styles.css, accepts complete ones", () => {
+    expect(
+      validateSingleFile(
+        "index.html",
+        '<html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script>',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateSingleFile(
+        "index.html",
+        '<html><body><div id="root"></div></body></html>',
+      ).ok,
+    ).toBe(true);
+    expect(validateSingleFile("src/styles.css", "body { margin: 0;").ok).toBe(
+      false,
+    );
+    expect(
+      validateSingleFile("src/styles.css", "body { margin: 0; } .hero {").ok,
+    ).toBe(false);
+    expect(validateSingleFile("src/styles.css", "body { margin: 0; }").ok).toBe(
+      true,
+    );
+  });
+
   it("prompts carry the budget, plan and previous-file summaries", () => {
     const spec = FILE_SEQUENCE[3];
     expect(singleFileSystemPrompt(spec)).toContain("2,500 characters");
@@ -169,8 +229,15 @@ describe("single-file validation", () => {
 
 describe("generate-complete validation", () => {
   const files = [
-    { path: "index.html", content: '<div id="root"></div>' },
-    { path: "src/main.tsx", content: 'import "./styles.css";' },
+    {
+      path: "index.html",
+      content: '<html><body><div id="root"></div></body></html>',
+    },
+    {
+      path: "src/main.tsx",
+      content:
+        'import { createRoot } from "react-dom/client";\nimport "./styles.css";\ncreateRoot(document.getElementById("root")!).render(<App />);',
+    },
     { path: "src/App.tsx", content: "export default function App() {}" },
     { path: "src/styles.css", content: "body{}" },
     { path: "package.json", content: "{}" },

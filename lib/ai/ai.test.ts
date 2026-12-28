@@ -73,10 +73,13 @@ describe("generated file validation", () => {
 
   const file = (path: string, content = "x") => ({ path, content });
   const base = [
-    file("index.html"),
-    file("src/main.tsx"),
-    file("src/App.tsx"),
-    file("src/styles.css"),
+    file("index.html", '<html><body><div id="root"></div></body></html>'),
+    file(
+      "src/main.tsx",
+      'import { createRoot } from "react-dom/client";\nimport "./styles.css";\ncreateRoot(document.getElementById("root")!).render(<App />);',
+    ),
+    file("src/App.tsx", "export default function App() { return null; }"),
+    file("src/styles.css", "body { margin: 0; }"),
   ];
 
   it("requires entry files and rejects duplicates/traversal", () => {
