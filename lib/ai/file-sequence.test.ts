@@ -4,6 +4,10 @@ import {
   autoResumeDecision,
   AUTO_RESUME_DELAY_MS,
   AUTO_RESUME_MAX_ATTEMPTS,
+  AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS,
+  isZeroTokenFailure,
+  SSE_HEARTBEAT_COMMENT,
+  SSE_HEARTBEAT_MS,
   isNonRetryableGenerationError,
   continuationPrompt,
   FILE_SEQUENCE,
@@ -182,6 +186,17 @@ describe("SSE parsing", () => {
     const second = parseSseBuffer(first.rest + 'et"}\n\n');
     expect(second.events).toEqual([{ type: "reset" }]);
     expect(second.rest).toBe("");
+  });
+
+  it("ignores heartbeat comments between events", () => {
+    expect(SSE_HEARTBEAT_MS).toBe(10_000);
+    const { events, rest } = parseSseBuffer(
+      SSE_HEARTBEAT_COMMENT +
+        'data: {"type":"chunk","text":"hi"}\n\n' +
+        SSE_HEARTBEAT_COMMENT,
+    );
+    expect(events).toEqual([{ type: "chunk", text: "hi" }]);
+    expect(rest).toBe("");
   });
 });
 
@@ -532,6 +547,54 @@ describe("auto-resume decision", () => {
     expect(
       autoResumeDecision({ ...truncated, attemptsUsed: 0, aborted: true }),
     ).toEqual({ action: "manual", reason: "aborted" });
+  });
+
+  it("zero-token / Failed-to-fetch failures cap at 3 auto attempts", () => {
+    expect(AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS).toBe(3);
+    for (const input of [
+      { message: "Failed to fetch" },
+      {
+        message:
+          "GLM 5.3 Flash (free) couldn't answer after 1 attempt (sent no tokens (no first token within 20s)).",
+      },
+      { message: "whatever", tokensReceived: 0 },
+    ]) {
+      expect(isZeroTokenFailure(input)).toBe(true);
+      expect(
+        autoResumeDecision({
+          path: "src/App.tsx",
+          attemptsUsed: AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS - 1,
+          ...input,
+        }),
+      ).toMatchObject({ action: "auto-resume", attempt: 3 });
+      expect(
+        autoResumeDecision({
+          path: "src/App.tsx",
+          attemptsUsed: AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS,
+          ...input,
+        }),
+      ).toEqual({ action: "manual", reason: "exhausted" });
+    }
+  });
+
+  it("failures that streamed tokens keep the 10-attempt budget", () => {
+    // Partial kept from an earlier attempt: not zero-token.
+    expect(isZeroTokenFailure(truncated)).toBe(false);
+    expect(
+      autoResumeDecision({ ...truncated, attemptsUsed: 9 }),
+    ).toMatchObject({ action: "auto-resume", attempt: 10 });
+    // This attempt streamed chars before dying.
+    expect(
+      isZeroTokenFailure({ message: "Failed to fetch", tokensReceived: 120 }),
+    ).toBe(false);
+    expect(
+      autoResumeDecision({
+        path: "src/App.tsx",
+        attemptsUsed: 5,
+        message: "Failed to fetch",
+        tokensReceived: 120,
+      }),
+    ).toMatchObject({ action: "auto-resume", attempt: 6 });
   });
 
   it("transient HTTP failures stay retryable", () => {

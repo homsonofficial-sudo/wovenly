@@ -77,8 +77,8 @@ Nemotron is the third step in Auto mode (short 12s plan / 15s
 generation slot, only when configured); the other NVIDIA models
 are strict picker choices only. A strict choice gets one long
 attempt like the Gemini models and never switches. GLM/Kimi are
-asked for low reasoning effort so thinking does not eat the route
-deadline (models rejecting the extra fields get one bare retry).
+sent bare (no reasoning extras — those coincided with zero-token
+hangs; models rejecting extra fields get one bare retry).
 
 To enable them, create a free API key at
 [build.nvidia.com](https://build.nvidia.com) (NVIDIA Developer
@@ -112,7 +112,10 @@ the AI writes src/App.tsx and src/styles.css) to a live code pane
 in the project panel, each request well under the limit.
 Completed files and partials are stored in Supabase (mediator), a
 truncated file auto-continues from its partial (auto-resume, up
-to 10 attempts per file), and `POST /api/ai/generate-complete`
+to 10 attempts per file — only 3 when the model sent zero
+tokens; the route sends an SSE heartbeat every 10s and aborts
+a streaming attempt that sends no first token within 20s), and
+`POST /api/ai/generate-complete`
 then re-validates the whole set and persists files + version
 exactly like single-shot generation. Gemini/Auto keep single-shot.
 

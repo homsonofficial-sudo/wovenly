@@ -5,6 +5,8 @@ import {
   sequenceFile,
   singleFileSystemPrompt,
   singleFileUserPrompt,
+  SSE_HEARTBEAT_COMMENT,
+  SSE_HEARTBEAT_MS,
 } from "@/lib/ai/file-sequence";
 import {
   extractSingleFileContent,
@@ -106,6 +108,17 @@ export async function POST(request: Request) {
           // Client disconnected; generation result is discarded.
         }
       };
+      // Heartbeat comment every 10s: keeps the SSE connection
+      // visibly alive while a slow model sends zero tokens, so
+      // the client/proxies don't treat it as dead (and a real
+      // error event can still be delivered before the 60s kill).
+      const heartbeat = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(SSE_HEARTBEAT_COMMENT));
+        } catch {
+          // Client disconnected.
+        }
+      }, SSE_HEARTBEAT_MS);
       let firstAttempt = true;
       // Raw text of the current attempt (reset on retry/fallback),
       // captured so a truncated stream can be salvaged.
@@ -313,6 +326,7 @@ export async function POST(request: Request) {
           });
         }
       } finally {
+        clearInterval(heartbeat);
         try {
           controller.close();
         } catch {

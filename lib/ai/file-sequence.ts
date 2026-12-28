@@ -315,6 +315,18 @@ export type GenerateFileEvent =
       kind?: string;
     };
 
+/**
+ * SSE heartbeat: the generate-file route enqueues this comment
+ * every SSE_HEARTBEAT_MS while a slow model thinks, so proxies /
+ * the browser never see a dead connection during a long
+ * first-token wait (GLM/MiniMax sent zero tokens for ~60s and
+ * the client only learned via "Failed to fetch" when Vercel
+ * killed the function). Comments carry no data; parseSseBuffer
+ * ignores them.
+ */
+export const SSE_HEARTBEAT_MS = 10_000;
+export const SSE_HEARTBEAT_COMMENT = ": heartbeat\n\n";
+
 /** Parse complete SSE `data:` lines from a buffer; returns the rest. */
 export function parseSseBuffer(buffer: string): {
   events: GenerateFileEvent[];
@@ -492,6 +504,14 @@ export function sequenceStateFromStored(input: {
  * on retry (missing API key, signed out, bad request).
  */
 export const AUTO_RESUME_MAX_ATTEMPTS = 10;
+/**
+ * Zero-token failures (model sent nothing at all, or the fetch
+ * itself died — "Failed to fetch" after the 60s Vercel kill)
+ * get far fewer auto attempts: each one can burn ~20-60s, so
+ * 10 of them meant ~7 minutes of waiting for a model that is
+ * simply not answering. Three is enough to ride out a blip.
+ */
+export const AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS = 3;
 export const AUTO_RESUME_DELAY_MS = 2_000;
 
 export interface AutoResumeInput {
@@ -509,6 +529,8 @@ export interface AutoResumeInput {
   status?: number | null;
   /** Server error kind (e.g. "not_configured"), if known. */
   kind?: string | null;
+  /** Streamed chars received during the failed attempt, if known. */
+  tokensReceived?: number | null;
 }
 
 export type AutoResumeDecision =
@@ -545,6 +567,28 @@ export function isNonRetryableGenerationError(input: {
   return NON_RETRYABLE_MESSAGE.test(input.message);
 }
 
+const ZERO_TOKEN_MESSAGE =
+  /failed to fetch|no first token|zero tokens|sent no tokens|returned nothing|came back empty|empty response|stream ended early/i;
+
+/**
+ * True when the failed attempt produced nothing at all: no
+ * streamed chars, or a message that only happens with zero
+ * output (fetch died, first-token timeout, empty response).
+ * A kept partial means an earlier attempt DID produce tokens,
+ * so it only counts as zero-token when this attempt itself
+ * streamed nothing (tokensReceived === 0).
+ */
+export function isZeroTokenFailure(input: {
+  message: string;
+  partial?: PartialFile | null;
+  tokensReceived?: number | null;
+}): boolean {
+  if (input.tokensReceived === 0) return true;
+  if (input.tokensReceived != null && input.tokensReceived > 0) return false;
+  if (input.partial?.content) return false;
+  return ZERO_TOKEN_MESSAGE.test(input.message);
+}
+
 /**
  * Decide whether a failed file auto-continues or surfaces the
  * manual Resume button. Truncation, timeouts, empty/unusable
@@ -559,7 +603,10 @@ export function autoResumeDecision(
   if (isNonRetryableGenerationError(input)) {
     return { action: "manual", reason: "non-retryable" };
   }
-  if (input.attemptsUsed >= AUTO_RESUME_MAX_ATTEMPTS) {
+  const maxAttempts = isZeroTokenFailure(input)
+    ? AUTO_RESUME_ZERO_TOKEN_MAX_ATTEMPTS
+    : AUTO_RESUME_MAX_ATTEMPTS;
+  if (input.attemptsUsed >= maxAttempts) {
     return { action: "manual", reason: "exhausted" };
   }
   const attempt = input.attemptsUsed + 1;

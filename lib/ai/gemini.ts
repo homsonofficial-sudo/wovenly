@@ -380,17 +380,82 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * First-token timeout for streaming attempts: GLM/MiniMax on
+ * NVIDIA NIM sometimes send ZERO tokens and hang until Vercel
+ * kills the function at 60s, so the client only saw "Failed to
+ * fetch" with no error event. If no chunk arrives within 20s,
+ * abort the attempt and fail with a specific, honest error the
+ * route can still deliver over SSE.
+ */
+export const FIRST_TOKEN_TIMEOUT_MS = 20_000;
+
+export function noFirstTokenError(timeoutMs: number): Error {
+  return Object.assign(
+    new Error(
+      `No first token within ${Math.round(timeoutMs / 1_000)}s — the model sent zero tokens.`,
+    ),
+    { name: "AbortError", code: "no_first_token" },
+  );
+}
+
+export function isNoFirstTokenError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: string; message?: string };
+  return e.code === "no_first_token" || /no first token/i.test(e.message ?? "");
+}
+
 async function callWithTimeout(
   client: GeminiClient,
   params: Parameters<GeminiClient["generate"]>[0],
   timeoutMs: number,
+  firstTokenTimeoutMs: number = FIRST_TOKEN_TIMEOUT_MS,
 ): Promise<GeminiCallResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Only streaming attempts can observe a first token; the
+  // wrapper also suppresses chunks from an abandoned attempt so
+  // stale tokens never pollute the next attempt's pane.
+  let abandoned = false;
+  let firstChunkReceived = false;
+  let firstTokenTimer: ReturnType<typeof setTimeout> | undefined;
+  const onChunk = params.onChunk
+    ? (text: string) => {
+        if (abandoned) return;
+        firstChunkReceived = true;
+        if (firstTokenTimer) {
+          clearTimeout(firstTokenTimer);
+          firstTokenTimer = undefined;
+        }
+        params.onChunk?.(text);
+      }
+    : undefined;
   try {
-    return await client.generate({ ...params, signal: controller.signal });
+    const call = client.generate({
+      ...params,
+      onChunk,
+      signal: controller.signal,
+    });
+    if (!params.onChunk) return await call;
+    // A client may emit its first chunk synchronously, before
+    // the timer below is even armed.
+    if (firstChunkReceived) return await call;
+    const effectiveFirstTokenMs = Math.min(firstTokenTimeoutMs, timeoutMs);
+    const firstToken = new Promise<never>((_resolve, reject) => {
+      firstTokenTimer = setTimeout(() => {
+        abandoned = true;
+        // Reject BEFORE aborting: abort synchronously rejects
+        // the client call with a generic AbortError, which
+        // would win the race and hide the specific reason.
+        reject(noFirstTokenError(effectiveFirstTokenMs));
+        controller.abort();
+      }, effectiveFirstTokenMs);
+    });
+    return await Promise.race([call, firstToken]);
   } finally {
+    abandoned = true;
     clearTimeout(timer);
+    if (firstTokenTimer) clearTimeout(firstTokenTimer);
   }
 }
 
@@ -440,6 +505,11 @@ export interface GenerateOptions {
    * reserve route time for a follow-up (continuation salvage).
    */
   attemptTimeoutCapMs?: number;
+  /**
+   * Streaming attempts only: abort if no chunk arrives within
+   * this long (default FIRST_TOKEN_TIMEOUT_MS). Injectable for tests.
+   */
+  firstTokenTimeoutMs?: number;
   /** Fired before each attempt so a streaming UI can clear its pane. */
   onAttemptStart?: () => void;
 }
@@ -481,6 +551,7 @@ interface ChainStep {
 export type StepFailureKind =
   | "quota"
   | "timeout"
+  | "no_first_token"
   | "overloaded"
   | "empty_response"
   | "invalid_output"
@@ -506,15 +577,17 @@ function classifyStepFailure(
 ): StepFailure {
   const raw =
     error instanceof Error ? error.message : String(error ?? "unknown error");
-  const kind: StepFailureKind = /empty response/i.test(raw)
-    ? "empty_response"
-    : isQuotaError(error)
-      ? "quota"
-      : isTimeoutError(error)
-        ? "timeout"
-        : isOverloadedError(error)
-          ? "overloaded"
-          : "upstream";
+  const kind: StepFailureKind = isNoFirstTokenError(error)
+    ? "no_first_token"
+    : /empty response/i.test(raw)
+      ? "empty_response"
+      : isQuotaError(error)
+        ? "quota"
+        : isTimeoutError(error)
+          ? "timeout"
+          : isOverloadedError(error)
+            ? "overloaded"
+            : "upstream";
   return {
     model: step.model,
     kind,
@@ -543,6 +616,8 @@ export function formatStepFailures(failures: StepFailure[]): string {
           return `${f.model}: quota`;
         case "timeout":
           return `${f.model}: timeout after ${formatElapsed(f.elapsedMs)}`;
+        case "no_first_token":
+          return `${f.model}: no first token within ${formatElapsed(f.elapsedMs)} (zero tokens)`;
         case "empty_response":
           return `${f.model}: empty response`;
         case "overloaded":
@@ -561,6 +636,7 @@ export function friendlyFailureReason(kind: StepFailureKind): string {
   switch (kind) {
     case "quota": return "out of free quota";
     case "timeout": return "timed out";
+    case "no_first_token": return "sent no tokens (no first token within 20s)";
     case "overloaded": return "overloaded";
     case "empty_response": return "returned nothing";
     case "invalid_output": return "returned unusable output";
@@ -572,6 +648,7 @@ function isRetryableFailure(failure: StepFailure): boolean {
   return (
     failure.kind === "quota" ||
     failure.kind === "timeout" ||
+    failure.kind === "no_first_token" ||
     failure.kind === "overloaded" ||
     failure.kind === "empty_response"
   );
@@ -645,7 +722,7 @@ function finalStrictError(
   const kind: AiErrorKind =
     last?.kind === "quota"
       ? "quota"
-      : last?.kind === "timeout"
+      : last?.kind === "timeout" || last?.kind === "no_first_token"
         ? "timeout"
         : last?.kind === "invalid_output"
           ? "invalid_output"
@@ -883,6 +960,7 @@ async function runAiChain<T>(
           signal: new AbortController().signal,
         },
         timeoutMs,
+        options.firstTokenTimeoutMs,
       );
     } catch (error) {
       lastError = error;

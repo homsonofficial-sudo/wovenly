@@ -8,7 +8,9 @@ import {
 import {
   AiError,
   geminiResponseText,
+  FIRST_TOKEN_TIMEOUT_MS,
   generateJson,
+  generateText,
   isOverloadedError,
   isQuotaError,
   mapGeminiError,
@@ -580,5 +582,67 @@ describe("Gemini overload retry", () => {
     });
     expect(seen).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
     expect(result.usedFallback).toBe(true);
+  });
+});
+
+describe("first-token timeout (streaming attempts)", () => {
+  it("aborts a zero-token hang with a specific error, no strict retry burn", async () => {
+    expect(FIRST_TOKEN_TIMEOUT_MS).toBe(20_000);
+    let calls = 0;
+    const nvidiaClient = mockClient(
+      ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          calls++;
+          signal.addEventListener("abort", () =>
+            reject(
+              Object.assign(new Error("aborted"), { name: "AbortError" }),
+            ),
+          );
+        }),
+    );
+    const started = Date.now();
+    await expect(
+      generateText({
+        modelChoice: "glm-flash",
+        systemInstruction: "s",
+        prompt: "p",
+        validate: (text) => ({ ok: true, data: text }),
+        maxOutputTokens: 100,
+        env: {},
+        nvidiaClient,
+        onChunk: () => undefined,
+        firstTokenTimeoutMs: 30,
+        overloadRetryDelayMs: 0,
+      }),
+    ).rejects.toThrow(/sent no tokens \(no first token within 20s\)/);
+    // Aborted at the first-token deadline, not the 52s strict leash.
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // 30ms is a fast failure, so strict retries same model to
+    // its 3-attempt cap (a real 20s first-token abort is a long
+    // failure and is final after 1 attempt).
+    expect(calls).toBe(3);
+  });
+
+  it("a chunk before the deadline clears the first-token timer", async () => {
+    const nvidiaClient = mockClient(async ({ model, onChunk }) => {
+      onChunk?.("export ");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      onChunk?.("default App;");
+      return okResult("export default App;", model);
+    });
+    const seen: string[] = [];
+    const result = await generateText({
+      modelChoice: "glm-flash",
+      systemInstruction: "s",
+      prompt: "p",
+      validate: (text) => ({ ok: true, data: text }),
+      maxOutputTokens: 100,
+      env: {},
+      nvidiaClient,
+      onChunk: (text) => seen.push(text),
+      firstTokenTimeoutMs: 30,
+    });
+    expect(result.data).toBe("export default App;");
+    expect(seen).toEqual(["export ", "default App;"]);
   });
 });

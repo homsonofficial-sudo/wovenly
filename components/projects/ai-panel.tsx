@@ -193,51 +193,68 @@ export function AiPanel({
     const app = current.completed.find((f) => f.path === "src/App.tsx");
     const controller = new AbortController();
     abortRef.current = controller;
-    const response = await fetch("/api/ai/generate-file", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        projectId,
-        model: modelChoice,
-        filePath: path,
-        previousFiles: current.completed.map((f) => ({
-          path: f.path,
-          summary: summarizeFile(f),
-        })),
-        ...(path === "src/styles.css" && app
-          ? { appContent: app.content }
-          : {}),
-        ...(partial
-          ? {
-              continuationPartial: {
-                content: partial.content,
-                problem: partial.problem,
-              },
-            }
-          : {}),
-      }),
-    });
+    // Chars streamed during THIS attempt: zero-token failures
+    // (model sent nothing / fetch died) get only 3 auto attempts.
+    let tokensReceived = 0;
+    const withTokens = <T extends Error>(error: T): T =>
+      Object.assign(error, { tokensReceived });
+    let response: Response;
+    try {
+      response = await fetch("/api/ai/generate-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          projectId,
+          model: modelChoice,
+          filePath: path,
+          previousFiles: current.completed.map((f) => ({
+            path: f.path,
+            summary: summarizeFile(f),
+          })),
+          ...(path === "src/styles.css" && app
+            ? { appContent: app.content }
+            : {}),
+          ...(partial
+            ? {
+                continuationPartial: {
+                  content: partial.content,
+                  problem: partial.problem,
+                },
+              }
+            : {}),
+        }),
+      });
+    } catch (e) {
+      throw withTokens(e instanceof Error ? e : new Error(String(e)));
+    }
     if (!response.ok || !response.body) {
       const data = (await response.json().catch(() => null)) as
         | { error?: string }
         | null;
       throw Object.assign(
         new Error(data?.error ?? `Could not generate ${path}.`),
-        { status: response.status },
+        { status: response.status, tokensReceived },
       );
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        throw withTokens(e instanceof Error ? e : new Error(String(e)));
+      }
+      const { done, value } = chunk;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const parsed = parseSseBuffer(buffer);
       buffer = parsed.rest;
       for (const event of parsed.events) {
         if (event.type === "chunk") {
+          tokensReceived += event.text.length;
           current = sequenceAppendChunk(current, event.text);
           setSequence(current);
         } else if (event.type === "reset") {
@@ -251,11 +268,14 @@ export function AiPanel({
           throw Object.assign(new Error(event.error), {
             partial: event.partial ?? null,
             kind: event.kind ?? null,
+            tokensReceived,
           });
         }
       }
     }
-    throw new Error(`The stream for ${path} ended early. Please retry.`);
+    throw withTokens(
+      new Error(`The stream for ${path} ended early. Please retry.`),
+    );
   }
 
   /** Stop cancels the in-flight stream AND any auto-resume loop. */
@@ -278,7 +298,8 @@ export function AiPanel({
   /**
    * File-by-file generation for slow models: stream each file live,
    * keep completed files on failure. Truncation/timeouts auto-
-   * continue from the stored partial up to 10 times per file —
+   * continue from the stored partial up to 10 times per file
+   * (only 3 when the model sent zero tokens / fetch died) —
    * manual Resume only surfaces after auto attempts are exhausted,
    * on a non-retryable error (missing key / signed out), or Stop.
    */
@@ -338,6 +359,10 @@ export function AiPanel({
               kind:
                 e instanceof Error && "kind" in e
                   ? (e as { kind?: string | null }).kind
+                  : null,
+              tokensReceived:
+                e instanceof Error && "tokensReceived" in e
+                  ? (e as { tokensReceived?: number | null }).tokensReceived
                   : null,
             });
             state = sequenceFailFile(state, spec.path, message, partial);

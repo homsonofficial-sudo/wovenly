@@ -65,13 +65,13 @@ describe("nvidiaModelForChoice / nvidiaRequestExtras", () => {
     ).toBe("x/y");
   });
 
-  it("asks GLM/Kimi for low reasoning; Nemotron keeps its budget", () => {
-    expect(nvidiaRequestExtras("z-ai/glm-5.3-flash", "text")).toMatchObject({
-      reasoning_effort: "low",
-    });
-    expect(
-      nvidiaRequestExtras("moonshotai/kimi-k3.1-pro", "text"),
-    ).toMatchObject({ reasoning_effort: "low" });
+  it("GLM/Kimi get NO reasoning extras (bare); Nemotron keeps its budget", () => {
+    for (const model of ["z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro"]) {
+      const extras = nvidiaRequestExtras(model, "text");
+      expect(extras).not.toHaveProperty("reasoning_effort");
+      expect(extras).not.toHaveProperty("reasoning_budget");
+      expect(extras).not.toHaveProperty("chat_template_kwargs");
+    }
     const nemotron = nvidiaRequestExtras(
       "nvidia/nemotron-3.5-super-vl-120b-a12b",
       "json",

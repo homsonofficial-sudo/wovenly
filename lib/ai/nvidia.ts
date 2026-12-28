@@ -53,28 +53,33 @@ export function nvidiaModelForChoice(
 }
 
 /**
- * Optional request extras per model. GLM/Kimi are reasoning models
- * whose default effort can eat the whole route deadline, so ask
- * for low reasoning effort; Nemotron keeps thinking on with a
- * small reasoning_budget (thinking-off returned empty content,
- * uncapped thinking timed out — observed live 2026-12-28). Any
- * model rejecting these extras gets one bare retry (see client),
- * so unsupported fields can never hard-fail a request.
+ * Optional request extras per model. GLM/Kimi get NO reasoning
+ * extras at all (bare): reasoning_effort/reasoning_budget/
+ * enable_thinking coincided with zero-token hangs live
+ * (2026-12-28) — the endpoint accepted the request and sent
+ * nothing until the 60s Vercel kill. Nemotron keeps thinking on
+ * with a small reasoning_budget (thinking-off returned empty
+ * content, uncapped thinking timed out — observed live
+ * 2026-12-28). Any model rejecting these extras gets one bare
+ * retry (see client), so unsupported fields can never hard-fail
+ * a request.
  */
 export function nvidiaRequestExtras(
   model: string,
   format: AiFormat,
 ): Record<string, unknown> {
-  const lowReasoning =
+  const bareReasoning =
     model.startsWith("z-ai/glm-") || model.startsWith("moonshotai/kimi-");
   return {
     stream_options: { include_usage: true },
-    chat_template_kwargs: { enable_thinking: true },
-    ...(lowReasoning
-      ? { reasoning_effort: "low", reasoning_budget: 512 }
-      : model.startsWith("nvidia/nemotron-")
-        ? { reasoning_budget: 512 }
-        : {}),
+    ...(bareReasoning
+      ? {}
+      : {
+          chat_template_kwargs: { enable_thinking: true },
+          ...(model.startsWith("nvidia/nemotron-")
+            ? { reasoning_budget: 512 }
+            : {}),
+        }),
     // JSON mode only for planning; generation is plain text in a
     // delimiter file format — forcing json_object there breaks
     // multi-file code output.
