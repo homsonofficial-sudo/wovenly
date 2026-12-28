@@ -121,6 +121,7 @@ export function AiPanel({
     setBusy("generate");
     setError(null);
     setNotice(null);
+    setSequence(null);
     try {
       const data = await postJson("/api/ai/generate", projectId, modelChoice);
       setFiles(data.files as ProjectFileSummary[]);
