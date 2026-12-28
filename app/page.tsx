@@ -13,6 +13,7 @@ import {
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { HeroBackground } from "@/components/landing/hero-background";
 import { PromptPreview } from "@/components/landing/prompt-preview";
 import { Reveal } from "@/components/landing/reveal";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -111,18 +112,32 @@ export default function LandingPage() {
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_32rem_at_18%_-12%,rgb(139_124_255/0.28),transparent),radial-gradient(52rem_28rem_at_88%_-4%,rgb(66_214_176/0.16),transparent),radial-gradient(40rem_20rem_at_50%_115%,rgb(139_124_255/0.10),transparent)]"
           />
+          <HeroBackground />
+          {/* Vignette + grain + bottom fade into the solid page bg */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_70%_at_50%_38%,transparent_55%,rgb(9_11_16/0.72)_100%)]"
+          />
+          <div
+            aria-hidden="true"
+            className="hero-grain pointer-events-none absolute inset-0"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-background"
+          />
           <div className="relative mx-auto w-full max-w-6xl px-4 pb-20 pt-16 sm:px-6 sm:pt-24">
             <Reveal>
               <p className="inline-flex items-center gap-2 rounded-full border border-mint/30 bg-mint/10 px-3 py-1 font-mono text-xs text-mint">
                 Describe it. Watch it weave. Ship it.
               </p>
-              <h1 className="mt-6 max-w-3xl text-balance text-5xl font-semibold leading-[1.04] tracking-tight sm:text-7xl">
+              <h1 className="mt-6 max-w-3xl text-balance text-5xl font-semibold leading-[1.04] tracking-tight [text-shadow:0_2px_40px_rgb(9_11_16/0.9)] sm:text-7xl">
                 Weave words into{" "}
                 <span className="bg-gradient-to-r from-accent via-[#b3a6ff] to-mint bg-clip-text text-transparent">
                   websites.
                 </span>
               </h1>
-              <p className="mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-muted-foreground sm:text-xl sm:leading-relaxed">
+              <p className="mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-foreground/75 [text-shadow:0_1px_24px_rgb(9_11_16/0.95)] sm:text-xl sm:leading-relaxed">
                 Tell Wovenly what you need — a portfolio, a café menu, a
                 landing page for your next idea — and get a real, editable
                 website back. Refine it by asking, inspect the code, and

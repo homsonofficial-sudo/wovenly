@@ -29,8 +29,8 @@ export function PromptPreview() {
   }
 
   return (
-    <div className="rounded-[16px] border border-border bg-panel/90 p-2 shadow-[0_32px_90px_-32px_rgb(139_124_255/0.55)] backdrop-blur transition-all duration-300 focus-within:border-accent/60 focus-within:shadow-[0_32px_100px_-28px_rgb(139_124_255/0.75)]">
-      <form onSubmit={submit} className="rounded-[12px] bg-elevated p-4 sm:p-5">
+    <div className="rounded-[16px] border border-white/10 bg-panel/65 p-2 shadow-[0_32px_90px_-32px_rgb(139_124_255/0.55)] backdrop-blur-xl transition-all duration-300 focus-within:border-accent/60 focus-within:shadow-[0_32px_100px_-28px_rgb(139_124_255/0.75)]">
+      <form onSubmit={submit} className="rounded-[12px] bg-elevated/70 p-4 backdrop-blur-md sm:p-5">
         <label htmlFor="hero-prompt" className="sr-only">
           Describe your website
         </label>
