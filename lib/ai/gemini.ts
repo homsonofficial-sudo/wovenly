@@ -825,7 +825,7 @@ async function runAiChain<T>(
           // their ~16k-char budget (~4-5k tokens); full steps keep
           // the caller's budget.
           maxOutputTokens: usesCompactProfile(step.choiceId)
-            ? Math.min(options.maxOutputTokens, 8_192)
+            ? Math.min(options.maxOutputTokens, 4_096)
             : options.maxOutputTokens,
           format: options.format,
           signal: new AbortController().signal,

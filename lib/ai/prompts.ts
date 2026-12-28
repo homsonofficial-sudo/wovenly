@@ -43,7 +43,7 @@ export function planUserPrompt(input: {
 
 /** Compact profile caps (slow free models, e.g. Nemotron Super). */
 export const COMPACT_MAX_FILES = 5;
-export const COMPACT_MAX_TOTAL_CHARS = 16_000;
+export const COMPACT_MAX_TOTAL_CHARS = 10_000;
 
 /**
  * Generation system prompt. The compact profile is for slow free
@@ -87,7 +87,7 @@ File rules (strict):
 ${
   compact
     ? `- Required files: index.html, src/main.tsx, src/App.tsx, src/styles.css, package.json. Exactly these ${COMPACT_MAX_FILES} files — no README.md, no component files, no public/ assets. Put every component in src/App.tsx.
-- HARD SIZE BUDGET: total content of all files together must stay under ${COMPACT_MAX_TOTAL_CHARS.toLocaleString("en-US")} characters so the response finishes streaming in time. Aim for src/App.tsx under 8,000 characters and src/styles.css under 5,000: concise CSS (CSS variables, shared classes, grouped selectors, no comments, no repeated declarations), short copy, and no padding. If something must give, shorten copy and CSS before dropping a planned section.`
+- HARD SIZE BUDGET: total content of all files together must stay under ${COMPACT_MAX_TOTAL_CHARS.toLocaleString("en-US")} characters so the response finishes streaming in time. Aim for src/App.tsx under 5,000 characters and src/styles.css under 3,000: concise CSS (CSS variables, shared classes, grouped selectors, no comments, no repeated declarations), short copy, and no padding. If something must give, shorten copy and CSS before dropping a planned section.`
     : `- Required files: index.html, src/main.tsx, src/App.tsx, src/styles.css, package.json, README.md.
 - You may add a few component files under src/components/ and assets under public/. Maximum 8 files total; keep each file focused. HARD SIZE BUDGET: total content of all files together must stay under 32,000 characters so the response is never truncated — write compact CSS (no excessive repetition), concise components, and do not pad copy.`
 }

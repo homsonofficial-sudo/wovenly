@@ -52,12 +52,12 @@ describe("compact generation prompt", () => {
     expect(GENERATE_SYSTEM_PROMPT).toContain("===FILE: README.md===");
   });
 
-  it("compact: 5 files, ~16k budget, concise CSS, no README block", () => {
+  it("compact: 5 files, ~10k budget, concise CSS, no README block", () => {
     const compact = generateSystemPrompt({ compact: true });
     expect(COMPACT_MAX_FILES).toBe(5);
-    expect(COMPACT_MAX_TOTAL_CHARS).toBe(16_000);
+    expect(COMPACT_MAX_TOTAL_CHARS).toBe(10_000);
     expect(compact).toContain("Exactly these 5 files");
-    expect(compact).toContain("16,000 characters");
+    expect(compact).toContain("10,000 characters");
     expect(compact).toContain("concise CSS");
     expect(compact).toContain("no README.md");
     expect(compact).not.toContain("===FILE: README.md===");
@@ -89,7 +89,7 @@ describe("compact generation prompt", () => {
       compact: true,
     });
     expect(compact).toContain("Compact profile: exactly 5 files");
-    expect(compact).toContain("16,000 characters total");
+    expect(compact).toContain("10,000 characters total");
     expect(compact).not.toContain('\n  "siteName"');
     expect(full).toContain('\n  "siteName"');
     expect(full).not.toContain("Compact profile");
@@ -219,7 +219,7 @@ describe("compact threading through the chain", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].systemInstruction).toContain("Exactly these 5 files");
     expect(calls[0].prompt).toContain("Compact profile");
-    expect(calls[0].maxOutputTokens).toBe(8_192);
+    expect(calls[0].maxOutputTokens).toBe(4_096);
   });
 
   it("strict Gemini keeps the full prompt and full token budget", async () => {
@@ -269,7 +269,7 @@ describe("compact threading through the chain", () => {
     expect(calls[1].systemInstruction).toContain("Maximum 8 files");
     expect(calls[2].systemInstruction).toContain("Exactly these 5 files");
     expect(calls[2].prompt).toContain("Compact profile");
-    expect(calls[2].maxOutputTokens).toBe(8_192);
+    expect(calls[2].maxOutputTokens).toBe(4_096);
   });
 
   it("compact repair retry rebuilds from the compact base prompt", async () => {
