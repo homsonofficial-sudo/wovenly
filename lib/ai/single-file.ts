@@ -5,6 +5,7 @@ import {
   truncationProblem,
   type GeneratedFile,
 } from "./files";
+import { syntaxProblem, syntaxProblemForFiles } from "./syntax-check";
 import {
   appendContinuation,
   sequenceFile,
@@ -60,6 +61,12 @@ export function validateSingleFile(
   // before anything is saved.
   const problem = truncationProblem(path, content);
   if (problem) return { ok: false, problem };
+  // Real parse check: a complete-looking .tsx can still carry a JSX
+  // syntax error the heuristics miss; reject it here (salvageable)
+  // so continuation/repair regenerates instead of the preview
+  // blowing up on saved broken code.
+  const syntax = syntaxProblem(path, content);
+  if (syntax) return { ok: false, problem: syntax };
   const parsed = generatedFileSchema.safeParse({ path, content });
   if (!parsed.success) {
     return {
@@ -76,7 +83,7 @@ export function validateSingleFile(
  * than writing the wrong thing entirely.
  */
 export function isSalvageableProblem(problem: string): boolean {
-  return /truncated|unbalanced|does not end cleanly|response was empty|default-export|is missing/i.test(
+  return /truncated|unbalanced|does not end cleanly|response was empty|default-export|is missing|syntax error/i.test(
     problem,
   );
 }
@@ -115,6 +122,10 @@ export function specificFileError(path: string, problem: string): string {
   }
   if (/response was empty/i.test(clean)) {
     return `${path} came back empty`;
+  }
+  if (/syntax error/i.test(clean)) {
+    // clean already reads "src/App.tsx has a syntax error at line N: …"
+    return clean.startsWith(path) ? clean : `${path} ${clean}`;
   }
   return `${path} couldn't be used: ${clean}`;
 }
@@ -169,7 +180,11 @@ export function validateCompleteFiles(input: {
     summary: input.summary ?? `Generated website for ${input.siteName}.`,
     files: input.files,
   });
-  if (validated.success) return { ok: true, data: validated.data };
+  if (validated.success) {
+    const syntax = syntaxProblemForFiles(validated.data.files);
+    if (syntax) return { ok: false, problem: syntax };
+    return { ok: true, data: validated.data };
+  }
   return {
     ok: false,
     problem: validated.error.issues

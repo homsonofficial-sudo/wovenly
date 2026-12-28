@@ -2,6 +2,7 @@ import {
   generatedFilesSchema,
   type GeneratedFiles,
 } from "./files";
+import { syntaxProblemForFiles } from "./syntax-check";
 
 /**
  * Parser for the delimiter file format used by website generation:
@@ -93,7 +94,13 @@ export function validateGeneratedFiles(
   const parsed = parseGeneratedFiles(text);
   if (!parsed.ok) return parsed;
   const validated = generatedFilesSchema.safeParse(parsed.data);
-  if (validated.success) return { ok: true, data: validated.data };
+  if (validated.success) {
+    // Schema heuristics can't see JSX syntax errors; parse for real
+    // so the repair retry fixes them instead of saving broken code.
+    const syntax = syntaxProblemForFiles(validated.data.files);
+    if (syntax) return { ok: false, problem: syntax };
+    return { ok: true, data: validated.data };
+  }
   const problem = validated.error.issues
     .slice(0, 5)
     .map((issue) => {

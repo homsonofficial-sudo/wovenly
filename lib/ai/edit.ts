@@ -7,6 +7,7 @@ import {
   type GeneratedFile,
 } from "./files";
 import { parseGeneratedFiles } from "./parse-files";
+import { syntaxProblemForFiles } from "./syntax-check";
 
 /**
  * Milestone 5: AI editing + repair.
@@ -320,5 +321,7 @@ export function validateEditOutput(
       .join("; ");
     return { ok: false, problem };
   }
+  const syntax = syntaxProblemForFiles(validated.data.files);
+  if (syntax) return { ok: false, problem: syntax };
   return mergeEditedFiles(existing, validated.data.files, validated.data.summary);
 }
