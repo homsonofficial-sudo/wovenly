@@ -56,6 +56,25 @@ export function validateSingleFile(
   if (path === "src/App.tsx" && !/export\s+default/.test(content)) {
     return { ok: false, problem: "src/App.tsx must default-export the App component" };
   }
+  // Truncation guard: streamed models can stop mid-file. Balanced
+  // braces + a proper ending catch most cut-off output so the chain
+  // repair-retry regenerates instead of saving broken code.
+  if (path.endsWith(".tsx") || path.endsWith(".css")) {
+    const opens = (content.match(/\{/g) ?? []).length;
+    const closes = (content.match(/\}/g) ?? []).length;
+    if (opens !== closes) {
+      return {
+        ok: false,
+        problem: `${path} looks truncated (unbalanced braces ${opens}/${closes}) — write the complete file, more concisely`,
+      };
+    }
+  }
+  if (path === "src/App.tsx" && !/[};]\s*$/.test(content.trim())) {
+    return {
+      ok: false,
+      problem: "src/App.tsx looks truncated (does not end cleanly) — write the complete file, more concisely",
+    };
+  }
   const parsed = generatedFileSchema.safeParse({ path, content });
   if (!parsed.success) {
     return {
