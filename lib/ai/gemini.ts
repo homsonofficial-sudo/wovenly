@@ -123,9 +123,19 @@ export function mapGeminiError(error: unknown, model: string): AiError {
       model,
     );
   }
+  // Surface Google's own (key-free) error detail so misconfiguration —
+  // wrong model name, invalid/restricted key, API not enabled — is
+  // diagnosable from the UI instead of a generic failure.
+  const raw =
+    error instanceof Error ? error.message : String(error ?? "unknown error");
+  const detail = raw
+    .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/key=[^&\s]+/gi, "key=[key]")
+    .slice(0, 300);
+  console.error(`[wovenly-ai] upstream error model=${model}: ${detail}`);
   return new AiError(
     "upstream",
-    "The AI service returned an error. Please try again in a moment.",
+    `The AI service returned an error (${model}): ${detail}`,
     model,
   );
 }
