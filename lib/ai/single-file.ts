@@ -4,7 +4,12 @@ import {
   generatedFilesSchema,
   type GeneratedFile,
 } from "./files";
-import { sequenceFile, type CompletedFile } from "./file-sequence";
+import {
+  appendContinuation,
+  sequenceFile,
+  SALVAGE_MIN_PARTIAL_CHARS,
+  type CompletedFile,
+} from "./file-sequence";
 
 /**
  * Server-side validation for file-by-file generation: one streamed
@@ -85,6 +90,55 @@ export function validateSingleFile(
   return { ok: true, data: { path, content: parsed.data.content } };
 }
 
+/**
+ * Whether a validation problem is worth salvaging by continuation:
+ * the model was cut off (truncated/unbalanced/empty-ish) rather
+ * than writing the wrong thing entirely.
+ */
+export function isSalvageableProblem(problem: string): boolean {
+  return /truncated|unbalanced|does not end cleanly|response was empty|default-export|is missing/i.test(
+    problem,
+  );
+}
+
+export function isSalvageablePartial(
+  problem: string,
+  partial: string,
+): boolean {
+  return (
+    partial.trim().length > SALVAGE_MIN_PARTIAL_CHARS &&
+    isSalvageableProblem(problem)
+  );
+}
+
+/** Validate partial + continuation as one file. */
+export function validateContinuedFile(
+  path: string,
+  partial: string,
+  continuation: string,
+): SingleFileResult {
+  return validateSingleFile(path, appendContinuation(partial, continuation));
+}
+
+/**
+ * Specific user-facing error for a failed file — never the generic
+ * "returned unusable output" when we know exactly what was wrong,
+ * e.g. "src/App.tsx was truncated (unbalanced braces 14/9)".
+ */
+export function specificFileError(path: string, problem: string): string {
+  const clean = problem.split(" — ")[0].trim();
+  const paren = clean.match(/\(([^)]+)\)/);
+  if (/truncated|unbalanced|does not end cleanly/i.test(clean)) {
+    return paren
+      ? `${path} was truncated (${paren[1]})`
+      : `${path} was truncated`;
+  }
+  if (/response was empty/i.test(clean)) {
+    return `${path} came back empty`;
+  }
+  return `${path} couldn't be used: ${clean}`;
+}
+
 export const generateFileBodySchema = z.object({
   projectId: z.string(),
   model: z.enum(["auto", "gemini-flash", "gemini-flash-lite", "nemotron-super"]).optional(),
@@ -100,6 +154,15 @@ export const generateFileBodySchema = z.object({
     .optional(),
   // Full App.tsx content is only needed to style it accurately.
   appContent: z.string().max(12_000).optional(),
+  // Resume-continuation: truncated partial from a previous request
+  // that ran out of route deadline; the model continues it instead
+  // of regenerating the file.
+  continuationPartial: z
+    .object({
+      content: z.string().min(1).max(12_000),
+      problem: z.string().max(500).optional(),
+    })
+    .optional(),
 });
 
 export const generateCompleteBodySchema = z.object({

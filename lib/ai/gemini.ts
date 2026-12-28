@@ -426,6 +426,16 @@ export interface GenerateOptions {
   overloadRetryDelayMs?: number;
   /** Live token chunks from the answering attempt (streaming UI). */
   onChunk?: (text: string) => void;
+  /**
+   * Cap total model calls below the chain default (e.g. 1 for a
+   * continuation salvage that must fit a route deadline).
+   */
+  maxAttempts?: number;
+  /**
+   * Cap each attempt's timeout below the strict/deadline leash, to
+   * reserve route time for a follow-up (continuation salvage).
+   */
+  attemptTimeoutCapMs?: number;
   /** Fired before each attempt so a streaming UI can clear its pane. */
   onAttemptStart?: () => void;
 }
@@ -776,7 +786,10 @@ async function runAiChain<T>(
   let prompt = basePromptFor(steps[0]).prompt;
   let lastInvalidText = "";
   let lastProblem = "";
-  const maxCalls = strict ? STRICT_MAX_ATTEMPTS : MAX_CALLS;
+  const maxCalls = Math.min(
+    strict ? STRICT_MAX_ATTEMPTS : MAX_CALLS,
+    options.maxAttempts ?? Number.POSITIVE_INFINITY,
+  );
   let attemptsMade = 0;
   /**
    * Strict retry gate: same model again after ~2s, only when the
@@ -837,6 +850,9 @@ async function runAiChain<T>(
         : Math.min(timeoutMs, remaining);
     }
 
+    if (options.attemptTimeoutCapMs) {
+      timeoutMs = Math.min(timeoutMs, options.attemptTimeoutCapMs);
+    }
     let result: GeminiCallResult;
     options.onAttemptStart?.();
     const callStartedAt = Date.now();
@@ -883,7 +899,7 @@ async function runAiChain<T>(
         !isQuotaError(error) &&
         !isTimeoutError(error) &&
         !overloadRetriedSteps.has(stepIndex) &&
-        call < MAX_CALLS - 1 &&
+        call < maxCalls - 1 &&
         remainingMs > OVERLOAD_RETRY_MIN_REMAINING_MS
       ) {
         overloadRetriedSteps.add(stepIndex);
@@ -898,7 +914,7 @@ async function runAiChain<T>(
       // Auto: any error advances the chain when a step remains —
       // 401 (rotated key), 404 (renamed model) and 400 fall back
       // like quota/overload/timeout. Diagnostics keep the real reason.
-      if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
+      if (stepIndex < steps.length - 1 && call < maxCalls - 1) {
         stepIndex++;
         repairedOnStep = false;
         prompt = basePromptFor(steps[stepIndex]).prompt;
@@ -929,7 +945,7 @@ async function runAiChain<T>(
           step.model,
         );
       }
-      if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
+      if (stepIndex < steps.length - 1 && call < maxCalls - 1) {
         stepIndex++;
         repairedOnStep = false;
         prompt = basePromptFor(steps[stepIndex]).prompt;
@@ -994,7 +1010,7 @@ async function runAiChain<T>(
     }
     if (
       !repairedOnStep &&
-      call < MAX_CALLS - 1 &&
+      call < maxCalls - 1 &&
       retryRemainingMs > MIN_RETRY_REMAINING_MS
     ) {
       repairedOnStep = true;
@@ -1003,7 +1019,7 @@ async function runAiChain<T>(
     }
     if (
       stepIndex < steps.length - 1 &&
-      call < MAX_CALLS - 1 &&
+      call < maxCalls - 1 &&
       retryRemainingMs > MIN_RETRY_REMAINING_MS
     ) {
       failures.push(invalidFailure);

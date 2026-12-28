@@ -147,7 +147,9 @@ export function AiPanel({
     state: SequenceState,
     path: string,
   ): Promise<SequenceState> {
-    let current = sequenceStartFile(state, path);
+    const partial =
+      state.partial?.path === path ? state.partial : null;
+    let current = sequenceStartFile(state, path, partial?.content ?? "");
     setSequence(current);
     const app = current.completed.find((f) => f.path === "src/App.tsx");
     const controller = new AbortController();
@@ -166,6 +168,14 @@ export function AiPanel({
         })),
         ...(path === "src/styles.css" && app
           ? { appContent: app.content }
+          : {}),
+        ...(partial
+          ? {
+              continuationPartial: {
+                content: partial.content,
+                problem: partial.problem,
+              },
+            }
           : {}),
       }),
     });
@@ -196,7 +206,9 @@ export function AiPanel({
           setSequence(current);
           return current;
         } else if (event.type === "error") {
-          throw new Error(event.error);
+          throw Object.assign(new Error(event.error), {
+            partial: event.partial ?? null,
+          });
         }
       }
     }
@@ -232,7 +244,11 @@ export function AiPanel({
               : e instanceof Error
                 ? e.message
                 : `Could not generate ${spec.path}.`;
-          state = sequenceFailFile(state, spec.path, message);
+          const partial =
+            e instanceof Error && "partial" in e
+              ? (e as { partial?: SequenceState["partial"] }).partial
+              : null;
+          state = sequenceFailFile(state, spec.path, message, partial);
           setSequence(state);
           setError(`${spec.path} failed: ${message}`);
           return;
@@ -395,7 +411,9 @@ export function AiPanel({
               {sequence.failedPath && busy === null && (
                 <Button type="button" onClick={() => void runGenerateFileByFile(sequence)}>
                   <RefreshCw className="size-4" aria-hidden="true" />
-                  Resume from {sequence.failedPath}
+                  {sequence.partial
+                    ? `Resume ${sequence.failedPath} (continue partial)`
+                    : `Resume from ${sequence.failedPath}`}
                 </Button>
               )}
             </div>

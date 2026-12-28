@@ -1,10 +1,19 @@
 import { generateText, AiError } from "@/lib/ai/gemini";
 import {
+  appendContinuation,
+  continuationPrompt,
   sequenceFile,
   singleFileSystemPrompt,
   singleFileUserPrompt,
 } from "@/lib/ai/file-sequence";
-import { generateFileBodySchema, validateSingleFile } from "@/lib/ai/single-file";
+import {
+  extractSingleFileContent,
+  generateFileBodySchema,
+  isSalvageablePartial,
+  specificFileError,
+  validateContinuedFile,
+  validateSingleFile,
+} from "@/lib/ai/single-file";
 import {
   aiErrorResponse,
   parseAiBody,
@@ -16,17 +25,38 @@ import { parseStoredPlan } from "@/lib/validations/plan";
 export const maxDuration = 60;
 
 /**
+ * Route time budget: first attempt capped at 35s so a truncated
+ * file still leaves room for ONE continuation salvage request in
+ * the same route; continuation needs at least ~12s to be worth
+ * starting, and everything must land by ~55s (60s route limit).
+ */
+const FIRST_ATTEMPT_CAP_MS = 35_000;
+const ROUTE_DEADLINE_MS = 55_000;
+const CONTINUATION_MIN_REMAINING_MS = 12_000;
+
+/**
  * POST /api/ai/generate-file — generate ONE file, streaming tokens
  * to the browser as SSE so the user watches code arrive live.
  * File-by-file keeps each request far under the 60s route limit
- * even on slow free models (Nemotron Super ~54 tok/s): the largest
- * file (App.tsx, ~6k chars) streams in ~30s. Strict model choice
- * is honored by the shared chain; Auto falls back per file, and a
- * "reset" event tells the client to clear its pane on a new attempt.
+ * even on slow free models (Nemotron Super ~54 tok/s). Strict
+ * model choice is honored by the shared chain; Auto falls back
+ * per file, and a "reset" event tells the client to clear its
+ * pane on a new attempt.
+ *
+ * Continuation salvage: when the streamed file fails validation
+ * as truncated/unbalanced (or times out mid-stream) but a partial
+ * over 200 chars exists, ONE continuation request asks the same
+ * model to continue exactly from the cut-off point; its chunks
+ * append to the pane (no reset) and partial+continuation is
+ * re-validated as one file. If the route deadline does not allow
+ * the continuation, the partial is returned in the error event so
+ * the client keeps it and Resume sends it back as
+ * continuationPartial instead of regenerating the file.
  * Completed files live in client state until /generate-complete
  * validates and persists the whole set.
  */
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   const body = await parseAiBody(request, 32_768);
   if (body === null) return aiErrorResponse(400, "Invalid request body.");
   const parsed = generateFileBodySchema.safeParse(body);
@@ -53,6 +83,9 @@ export async function POST(request: Request) {
     );
   }
 
+  const incomingPartial = parsed.data.continuationPartial?.content ?? null;
+  const incomingProblem = parsed.data.continuationPartial?.problem;
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -66,30 +99,58 @@ export async function POST(request: Request) {
         }
       };
       let firstAttempt = true;
+      // Raw text of the current attempt (reset on retry/fallback),
+      // captured so a truncated stream can be salvaged.
+      let attemptText = "";
+      let lastProblem: string | null = null;
+      const validate = (text: string) => {
+        const validated = incomingPartial
+          ? validateContinuedFile(spec.path, incomingPartial, text)
+          : validateSingleFile(spec.path, text);
+        if (!validated.ok) lastProblem = validated.problem;
+        return validated;
+      };
       try {
         const { data, usage, fallbackNotice } = await generateText({
           modelChoice: parsed.data.model,
           systemInstruction: singleFileSystemPrompt(spec),
-          prompt: singleFileUserPrompt({
-            file: spec,
-            name: ctx.project.name,
-            description: ctx.project.description,
-            prompt: (ctx.project.prompt ?? "").trim().slice(0, 4000),
-            plan,
-            previousFiles: parsed.data.previousFiles,
-            appContent:
-              spec.path === "src/styles.css"
-                ? parsed.data.appContent
-                : undefined,
-          }),
-          validate: (text) => validateSingleFile(spec.path, text),
-          repairHint: `Respond again with ONLY the raw content of ${spec.path}, under ${spec.maxChars.toLocaleString("en-US")} characters. No fences, no commentary, no markers.`,
+          prompt: incomingPartial
+            ? continuationPrompt({
+                file: spec,
+                partial: incomingPartial,
+                problem: incomingProblem,
+              })
+            : singleFileUserPrompt({
+                file: spec,
+                name: ctx.project.name,
+                description: ctx.project.description,
+                prompt: (ctx.project.prompt ?? "").trim().slice(0, 4000),
+                plan,
+                previousFiles: parsed.data.previousFiles,
+                appContent:
+                  spec.path === "src/styles.css"
+                    ? parsed.data.appContent
+                    : undefined,
+              }),
+          validate,
+          repairHint: incomingPartial
+            ? `Output ONLY the remaining code continuing ${spec.path} from the cut-off point. No repetition, no fences, no commentary.`
+            : `Respond again with ONLY the raw content of ${spec.path}, under ${spec.maxChars.toLocaleString("en-US")} characters. No fences, no commentary, no markers.`,
           maxOutputTokens: spec.maxOutputTokens,
+          // Reserve route time for a continuation salvage; a
+          // resume-continuation request gets the full leash.
+          attemptTimeoutCapMs: incomingPartial
+            ? undefined
+            : FIRST_ATTEMPT_CAP_MS,
           onAttemptStart: () => {
             if (!firstAttempt) send({ type: "reset" });
             firstAttempt = false;
+            attemptText = "";
           },
-          onChunk: (text) => send({ type: "chunk", text }),
+          onChunk: (text) => {
+            attemptText += text;
+            send({ type: "chunk", text });
+          },
         });
         await recordUsage(ctx, "generate", usage, true);
         send({
@@ -99,6 +160,99 @@ export async function POST(request: Request) {
           fallbackNotice,
         });
       } catch (error) {
+        // Partial assembled so far: incoming partial + whatever
+        // this attempt streamed (continuation or fresh file).
+        let partial = incomingPartial
+          ? attemptText.trim()
+            ? appendContinuation(incomingPartial, attemptText)
+            : incomingPartial
+          : extractSingleFileContent(attemptText);
+        let problem =
+          lastProblem ??
+          (error instanceof AiError && error.kind === "timeout"
+            ? `${spec.path} looks truncated (timed out mid-stream)`
+            : null);
+        const salvageable =
+          problem !== null && isSalvageablePartial(problem, partial);
+        const remainingMs = ROUTE_DEADLINE_MS - (Date.now() - startedAt);
+
+        // ONE continuation salvage in this route when the deadline
+        // allows. Chunks append to the pane — no reset event.
+        if (
+          salvageable &&
+          !incomingPartial &&
+          remainingMs > CONTINUATION_MIN_REMAINING_MS
+        ) {
+          let continuationText = "";
+          let continuationProblem: string | null = null;
+          try {
+            const salvaged = await generateText({
+              modelChoice: parsed.data.model,
+              systemInstruction: singleFileSystemPrompt(spec),
+              prompt: continuationPrompt({
+                file: spec,
+                partial,
+                problem: problem ?? undefined,
+              }),
+              validate: (text) => {
+                const validated = validateContinuedFile(
+                  spec.path,
+                  partial,
+                  text,
+                );
+                if (!validated.ok) continuationProblem = validated.problem;
+                return validated;
+              },
+              repairHint: `Output ONLY the remaining code continuing ${spec.path} from the cut-off point. No repetition, no fences, no commentary.`,
+              maxOutputTokens: spec.maxOutputTokens,
+              timeoutMs: Math.min(40_000, remainingMs - 3_000),
+              maxAttempts: 1,
+              onAttemptStart: () => {
+                // Append, never reset: the pane keeps the partial.
+              },
+              onChunk: (text) => {
+                continuationText += text;
+                send({ type: "chunk", text });
+              },
+            });
+            await recordUsage(ctx, "generate", salvaged.usage, true);
+            send({
+              type: "done",
+              file: salvaged.data,
+              model: salvaged.usage.model,
+              fallbackNotice: salvaged.fallbackNotice,
+            });
+            return;
+          } catch (continuationError) {
+            // Keep the longer partial for resume-continuation.
+            if (continuationText.trim()) {
+              partial = appendContinuation(partial, continuationText);
+            }
+            problem = continuationProblem ?? problem;
+            await recordUsage(
+              ctx,
+              "generate",
+              continuationError instanceof AiError &&
+                continuationError.model
+                ? {
+                    model: continuationError.model,
+                    inputTokens: null,
+                    outputTokens: null,
+                  }
+                : error instanceof AiError && error.model
+                  ? { model: error.model, inputTokens: null, outputTokens: null }
+                  : null,
+              false,
+            );
+            send({
+              type: "error",
+              error: `${specificFileError(spec.path, problem ?? "truncated")} — resume to continue from the partial file.`,
+              partial: { path: spec.path, content: partial, problem },
+            });
+            return;
+          }
+        }
+
         await recordUsage(
           ctx,
           "generate",
@@ -107,13 +261,33 @@ export async function POST(request: Request) {
             : null,
           false,
         );
-        send({
-          type: "error",
-          error:
-            error instanceof AiError
-              ? error.message
-              : "Generation failed. Please try again.",
-        });
+        if (salvageable && problem) {
+          // Deadline did not allow an in-route continuation (or this
+          // was already a resume): hand the partial back so Resume
+          // continues it in a fresh request.
+          send({
+            type: "error",
+            error: `${specificFileError(spec.path, problem)} — resume to continue from the partial file.`,
+            partial: { path: spec.path, content: partial, problem },
+          });
+        } else if (
+          error instanceof AiError &&
+          error.kind === "invalid_output" &&
+          lastProblem
+        ) {
+          send({
+            type: "error",
+            error: `${specificFileError(spec.path, lastProblem)}. Pick Auto or another model, or try again.`,
+          });
+        } else {
+          send({
+            type: "error",
+            error:
+              error instanceof AiError
+                ? error.message
+                : "Generation failed. Please try again.",
+          });
+        }
       } finally {
         try {
           controller.close();

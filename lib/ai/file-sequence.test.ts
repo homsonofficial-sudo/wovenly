@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  appendContinuation,
+  continuationPrompt,
   FILE_SEQUENCE,
   initialSequenceState,
   isSequenceComplete,
@@ -18,7 +20,10 @@ import {
 } from "./file-sequence";
 import {
   extractSingleFileContent,
+  isSalvageablePartial,
+  specificFileError,
   validateCompleteFiles,
+  validateContinuedFile,
   validateSingleFile,
 } from "./single-file";
 import type { WebsitePlan } from "@/lib/validations/plan";
@@ -189,5 +194,102 @@ describe("generate-complete validation", () => {
         siteName: "X",
       }).ok,
     ).toBe(false);
+  });
+});
+
+describe("continuation salvage", () => {
+  const partial =
+    'export default function App() {\n  return (\n    <main className="hero">\n      <h1>Discover Assam — wildlife, tea gardens and ancient culture</h1>\n      <p>Explore Kaziranga, Majuli and Guwahati with local guides.</p>\n      <label><input type';
+  const continuation =
+    '="text" placeholder="Name" /></label>\n    </main>\n  );\n}\n';
+
+  it("partial alone is truncated; partial + continuation validates", () => {
+    const before = validateSingleFile("src/App.tsx", partial);
+    expect(before.ok).toBe(false);
+    if (!before.ok) {
+      expect(before.problem).toMatch(/truncated/);
+      expect(isSalvageablePartial(before.problem, partial)).toBe(true);
+    }
+    const after = validateContinuedFile("src/App.tsx", partial, continuation);
+    expect(after.ok).toBe(true);
+    if (after.ok) {
+      expect(after.data.content).toContain('<input type="text"');
+      expect(after.data.content.trim().endsWith("}")).toBe(true);
+    }
+  });
+
+  it("appendContinuation strips fences and repeated overlap", () => {
+    expect(appendContinuation("abc", "```tsx\ndef\n```")).toBe("abcdef");
+    const repeated = appendContinuation(partial, partial.slice(-40) + continuation);
+    expect(repeated).toBe(partial + continuation);
+    expect(appendContinuation(partial, "  ")).toBe(partial);
+  });
+
+  it("continuation prompt carries instruction, exact tail and no-repeat rule", () => {
+    const spec = FILE_SEQUENCE[2];
+    const prompt = continuationPrompt({
+      file: spec,
+      partial,
+      problem: "src/App.tsx looks truncated (unbalanced braces 3/1)",
+    });
+    expect(prompt).toContain(spec.instruction);
+    expect(prompt).toContain(
+      "Continue EXACTLY from this point, output only the remaining code, no repetition, no fences:",
+    );
+    expect(prompt).toContain(partial.slice(-1_500));
+  });
+
+  it("salvage gate needs a truncation-like problem and >200 chars", () => {
+    expect(isSalvageablePartial("looks truncated", "x".repeat(201))).toBe(true);
+    expect(isSalvageablePartial("looks truncated", "x".repeat(200))).toBe(false);
+    expect(
+      isSalvageablePartial("src/App.tsx is 9000 chars, over budget", "x".repeat(500)),
+    ).toBe(false);
+  });
+
+  it("specific errors name the file and exact problem, never generic", () => {
+    expect(
+      specificFileError(
+        "src/App.tsx",
+        "src/App.tsx looks truncated (unbalanced braces 14/9) — write the complete file, more concisely",
+      ),
+    ).toBe("src/App.tsx was truncated (unbalanced braces 14/9)");
+    expect(specificFileError("src/App.tsx", "the response was empty")).toBe(
+      "src/App.tsx came back empty",
+    );
+    expect(
+      specificFileError("index.html", "index.html is missing <div id=\"root\"></div>"),
+    ).toContain("index.html couldn't be used:");
+  });
+
+  it("sequence state keeps partial for resume-continuation", () => {
+    let state = sequenceStartFile(initialSequenceState, "src/App.tsx");
+    state = sequenceAppendChunk(state, partial);
+    state = sequenceFailFile(state, "src/App.tsx", "truncated", {
+      path: "src/App.tsx",
+      content: partial,
+      problem: "unbalanced braces",
+    });
+    expect(state.partial?.content).toBe(partial);
+    expect(state.streamingText).toBe(partial);
+    const resumed = sequenceStartFile(state, "src/App.tsx", partial);
+    expect(resumed.streamingText).toBe(partial);
+    expect(resumed.partial?.path).toBe("src/App.tsx");
+    const done = sequenceCompleteFile(resumed, {
+      path: "src/App.tsx",
+      content: partial + continuation,
+    });
+    expect(done.partial).toBeNull();
+  });
+
+  it("SSE error events carry the partial", () => {
+    const { events } = parseSseBuffer(
+      'data: {"type":"error","error":"src/App.tsx was truncated (unbalanced braces 3/1)","partial":{"path":"src/App.tsx","content":"abc","problem":"unbalanced"}}\n\n',
+    );
+    expect(events[0].type).toBe("error");
+    if (events[0].type === "error") {
+      expect(events[0].partial?.content).toBe("abc");
+      expect(events[0].error).toContain("was truncated");
+    }
   });
 });

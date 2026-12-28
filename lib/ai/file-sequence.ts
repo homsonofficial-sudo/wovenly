@@ -105,8 +105,16 @@ export interface CompletedFile {
   content: string;
 }
 
+export interface PartialFile {
+  path: string;
+  content: string;
+  problem: string;
+}
+
 export interface SequenceState {
   completed: CompletedFile[];
+  /** Truncated partial kept for resume-continuation, or null. */
+  partial: PartialFile | null;
   /** Path currently streaming, or null between files / when done. */
   currentPath: string | null;
   /** Live streamed text for currentPath. */
@@ -118,6 +126,7 @@ export interface SequenceState {
 
 export const initialSequenceState: SequenceState = {
   completed: [],
+  partial: null,
   currentPath: null,
   streamingText: "",
   failedPath: null,
@@ -137,8 +146,16 @@ export function isSequenceComplete(state: SequenceState): boolean {
 export function sequenceStartFile(
   state: SequenceState,
   path: string,
+  initialText = "",
 ): SequenceState {
-  return { ...state, currentPath: path, streamingText: "", failedPath: null, error: null };
+  return {
+    ...state,
+    currentPath: path,
+    streamingText: initialText,
+    partial: state.partial?.path === path ? state.partial : null,
+    failedPath: null,
+    error: null,
+  };
 }
 
 export function sequenceAppendChunk(
@@ -165,6 +182,7 @@ export function sequenceCompleteFile(
     ],
     currentPath: null,
     streamingText: "",
+    partial: null,
     failedPath: null,
     error: null,
   };
@@ -174,9 +192,19 @@ export function sequenceFailFile(
   state: SequenceState,
   path: string,
   error: string,
+  partial?: PartialFile | null,
 ): SequenceState {
-  // Completed files are kept so retry resumes from `path`.
-  return { ...state, currentPath: null, failedPath: path, error };
+  // Completed files are kept so retry resumes from `path`; a
+  // truncated partial is kept too so resume continues it instead
+  // of regenerating the whole file.
+  return {
+    ...state,
+    currentPath: null,
+    failedPath: path,
+    error,
+    partial: partial ?? null,
+    streamingText: partial?.content ?? state.streamingText,
+  };
 }
 
 /** One-line summary of a completed file, sent as context to later files. */
@@ -205,7 +233,7 @@ export type GenerateFileEvent =
       model: string;
       fallbackNotice: string | null;
     }
-  | { type: "error"; error: string };
+  | { type: "error"; error: string; partial?: PartialFile };
 
 /** Parse complete SSE `data:` lines from a buffer; returns the rest. */
 export function parseSseBuffer(buffer: string): {
@@ -230,6 +258,62 @@ export function parseSseBuffer(buffer: string): {
     idx = rest.indexOf("\n\n");
   }
   return { events, rest };
+}
+
+/* ---------------- continuation salvage (pure) ---------------- */
+
+/** Minimum partial size worth continuing instead of regenerating. */
+export const SALVAGE_MIN_PARTIAL_CHARS = 200;
+
+/**
+ * Append a continuation to a truncated partial. Strips fences /
+ * markers the model may wrap the continuation in and drops any
+ * repeated overlap (models often re-emit the last line or two
+ * despite being told not to repeat).
+ */
+export function appendContinuation(
+  partial: string,
+  continuation: string,
+): string {
+  let rest = continuation.replace(/\r\n?/g, "\n");
+  const fenced = rest.trim().match(/^```[a-zA-Z]*\n([\s\S]*?)\n?```$/);
+  if (fenced) rest = fenced[1];
+  rest = rest
+    .replace(/^SUMMARY:.*\n/i, "")
+    .replace(/^===\s*FILE:[^=]*===\s*\n?/i, "")
+    .replace(/\n===\s*END\s*===\s*$/i, "");
+  if (!rest.trim()) return partial;
+  // Longest suffix of partial that the continuation repeats.
+  const maxOverlap = Math.min(partial.length, rest.length, 1_500);
+  for (let n = maxOverlap; n >= 20; n--) {
+    if (rest.startsWith(partial.slice(-n))) {
+      rest = rest.slice(n);
+      break;
+    }
+  }
+  return partial + rest;
+}
+
+/**
+ * Prompt for the one continuation request that salvages a
+ * truncated file: original instruction plus the exact tail the
+ * model must continue from.
+ */
+export function continuationPrompt(input: {
+  file: SequenceFile;
+  partial: string;
+  problem?: string;
+}): string {
+  const tail = input.partial.slice(-1_500);
+  return [
+    `You are writing ${input.file.path}. File requirements: ${input.file.instruction}`,
+    input.problem
+      ? `Your previous attempt was cut off and rejected: ${input.problem}`
+      : "Your previous attempt was cut off.",
+    `You were cut off. Continue EXACTLY from this point, output only the remaining code, no repetition, no fences:`,
+    tail,
+    `Finish the file concisely — the complete file must stay under ${input.file.maxChars.toLocaleString("en-US")} characters, so close open tags/braces and end cleanly. Output ONLY the remaining code.`,
+  ].join("\n\n");
 }
 
 /* ---------------- per-file prompts ---------------- */
