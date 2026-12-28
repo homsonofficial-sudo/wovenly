@@ -980,9 +980,9 @@ describe("createNvidiaClient", () => {
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ include_usage: true });
     expect(body.top_p).toBe(0.95);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
     expect(body.temperature).toBe(0.7);
-    expect(body.reasoning_budget).toBe(0);
+    expect(body.reasoning_budget).toBe(2_048);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
