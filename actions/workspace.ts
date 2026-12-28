@@ -103,7 +103,7 @@ export async function saveProjectFilesAction(
       .eq("path", file.path)
       .select("path");
     if (error) {
-      return { ok: false, error: `Could not save ${file.path}: ${error.message}` };
+      console.error("[wovenly] save file:", error.message); return { ok: false, error: `Could not save ${file.path}. Please try again.` };
     }
     if (!updated || updated.length === 0) {
       return {
@@ -144,7 +144,7 @@ export async function saveProjectFilesAction(
     });
   if (versionError) {
     notes.push(
-      `Files were saved but the version snapshot failed: ${versionError.message}`,
+      "Files were saved, but the version snapshot could not be stored.",
     );
   }
 

@@ -42,6 +42,9 @@ export function safeRedirectPath(
   fallback = "/dashboard",
 ): string {
   if (!path || !path.startsWith("/") || path.startsWith("//")) return fallback;
-  if (path.includes("\\")) return fallback;
+  // Backslashes, whitespace/control chars and encoded slashes can be
+  // normalised by some browsers/proxies into protocol-relative URLs.
+  if (/[\\\s\u0000-\u001f]/.test(path)) return fallback;
+  if (/%2f|%5c/i.test(path)) return fallback;
   return path;
 }

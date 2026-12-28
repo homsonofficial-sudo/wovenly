@@ -48,7 +48,7 @@ export async function createProjectAction(
       prompt: parsed.data.prompt,
       status: "draft",
     });
-  if (error) return { ok: false, error: `Could not create project: ${error.message}` };
+  if (error) { console.error("[wovenly] create project:", error.message); return { ok: false, error: "Could not create the project. Please try again." }; }
   revalidatePath("/dashboard");
   return { ok: true, id };
 }
@@ -76,7 +76,7 @@ export async function updateProjectAction(
     .eq("id", parsedId.data)
     .eq("owner_id", ctx.user.id)
     .select("id");
-  if (error) return { ok: false, error: `Could not save changes: ${error.message}` };
+  if (error) { console.error("[wovenly] update project:", error.message); return { ok: false, error: "Could not save changes. Please try again." }; }
   if (!data || data.length === 0)
     return { ok: false, error: "Project not found, or you don't have access to it." };
   revalidatePath("/dashboard");
@@ -98,7 +98,7 @@ export async function deleteProjectAction(
     .eq("id", parsedId.data)
     .eq("owner_id", ctx.user.id)
     .select("id");
-  if (error) return { ok: false, error: `Could not delete project: ${error.message}` };
+  if (error) { console.error("[wovenly] delete project:", error.message); return { ok: false, error: "Could not delete the project. Please try again." }; }
   if (!data || data.length === 0)
     return { ok: false, error: "Project not found, or you don't have access to it." };
   revalidatePath("/dashboard");
@@ -137,7 +137,7 @@ export async function duplicateProjectAction(
       status: "draft",
     });
   if (error)
-    return { ok: false, error: `Could not duplicate project: ${error.message}` };
+    console.error("[wovenly] duplicate project:", error.message); return { ok: false, error: "Could not duplicate the project. Please try again." };
   revalidatePath("/dashboard");
   return { ok: true, id: copyId, message: "Project duplicated." };
 }

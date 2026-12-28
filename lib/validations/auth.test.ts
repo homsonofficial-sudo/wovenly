@@ -103,5 +103,10 @@ describe("safeRedirectPath", () => {
     expect(safeRedirectPath(null)).toBe("/dashboard");
     expect(safeRedirectPath(undefined, "/login")).toBe("/login");
     expect(safeRedirectPath("")).toBe("/dashboard");
+    expect(safeRedirectPath("/%2f%2fevil.example")).toBe("/dashboard");
+    expect(safeRedirectPath("/\\evil.example")).toBe("/dashboard");
+    expect(safeRedirectPath("/dashboard\nhttps://evil.example")).toBe(
+      "/dashboard",
+    );
   });
 });

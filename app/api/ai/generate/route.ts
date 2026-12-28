@@ -6,6 +6,7 @@ import { validateGeneratedFiles } from "@/lib/ai/parse-files";
 import { GENERATE_SYSTEM_PROMPT, generateUserPrompt } from "@/lib/ai/prompts";
 import {
   aiErrorResponse,
+  parseAiBody,
   aiFailureResponse,
   recordConversation,
   recordUsage,
@@ -18,12 +19,8 @@ export const maxDuration = 60;
 const bodySchema = z.object({ projectId: z.string() });
 
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return aiErrorResponse(400, "Invalid request body.");
-  }
+  const body = await parseAiBody(request);
+  if (body === null) return aiErrorResponse(400, "Invalid request body.");
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) return aiErrorResponse(400, "Invalid request body.");
 
@@ -111,7 +108,7 @@ export async function POST(request: Request) {
       });
     if (versionError) {
       notes.push(
-        `Files were saved but the version snapshot failed: ${versionError.message}`,
+        "Files were saved, but the version snapshot could not be stored.",
       );
     }
 
@@ -145,9 +142,7 @@ export async function POST(request: Request) {
     if (error instanceof AiError) return aiFailureResponse(error);
     return aiErrorResponse(
       500,
-      `Generation failed while saving files: ${
-        error instanceof Error ? error.message : "unknown error"
-      }`,
+"Generation failed while saving files. Please try again.",
     );
   }
 }

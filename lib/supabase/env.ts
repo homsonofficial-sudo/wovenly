@@ -17,6 +17,7 @@ function defaultSource(): Record<string, string | undefined> {
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
+    NEXT_PUBLIC_DEMO_EMAIL: process.env.NEXT_PUBLIC_DEMO_EMAIL,
   };
 }
 
@@ -53,4 +54,16 @@ export function siteUrl(
     /\/+$/,
     "",
   );
+}
+
+/**
+ * Optional public demo-account email (M7). Only the email is ever
+ * public — the demo password is shared by the owner separately and
+ * must never be put in code or a NEXT_PUBLIC_ variable.
+ */
+export function demoEmail(
+  source: Record<string, string | undefined> = defaultSource(),
+): string | null {
+  const email = source.NEXT_PUBLIC_DEMO_EMAIL?.trim();
+  return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }

@@ -6,8 +6,8 @@ import { ArrowRight, Eye, FileCode2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /**
- * Honest preview of the coming workspace composer. It does not generate
- * anything yet — submitting routes to registration, and the label says so.
+ * Landing prompt composer. Submitting carries the prompt through
+ * registration into the dashboard, where it becomes a project brief.
  */
 const EXAMPLES = [
   "A portfolio for a wedding photographer in Guwahati",

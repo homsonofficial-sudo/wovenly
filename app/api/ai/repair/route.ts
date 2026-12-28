@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { repairErrorSchema } from "@/lib/ai/edit";
 import { runAiEdit } from "@/lib/ai/edit-route";
-import { aiErrorResponse, requireAiContext } from "@/lib/ai/service";
+import { aiErrorResponse, parseAiBody, requireAiContext } from "@/lib/ai/service";
 
 export const maxDuration = 60;
 
@@ -11,12 +11,8 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return aiErrorResponse(400, "Invalid request body.");
-  }
+  const body = await parseAiBody(request);
+  if (body === null) return aiErrorResponse(400, "Invalid request body.");
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) {
     return aiErrorResponse(

@@ -86,13 +86,11 @@ export async function GET(
   try {
     zip = buildProjectZip(files, project.name as string);
   } catch (error) {
+    console.error("[wovenly] export failed:", error);
     return NextResponse.json(
       {
         ok: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Could not build the ZIP export.",
+error: "Could not build the ZIP export. Please try again.",
       },
       { status: 500 },
     );

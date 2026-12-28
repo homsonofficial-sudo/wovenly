@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth/auth-form";
-import { isSupabaseConfigured } from "@/lib/supabase/env";
+import { demoEmail, isSupabaseConfigured } from "@/lib/supabase/env";
 
 // Env-dependent (Supabase connection state): render per request.
 export const dynamic = "force-dynamic";
@@ -25,6 +25,7 @@ export default async function LoginPage({
       next={next}
       notice={message}
       configured={isSupabaseConfigured()}
+      demoEmail={demoEmail()}
     />
   );
 }

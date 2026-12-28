@@ -103,7 +103,7 @@ export async function restoreVersionAction(
   if (deleteError) {
     return {
       ok: false,
-      error: `Could not restore version ${parsedVersion.data}: ${deleteError.message}`,
+      error: `Could not restore version ${parsedVersion.data}. Your current files are unchanged — please try again.`,
     };
   }
 
@@ -123,9 +123,8 @@ export async function restoreVersionAction(
   if (insertError || !inserted || inserted.length !== files.length) {
     return {
       ok: false,
-      error: `Restore failed while writing files${
-        insertError ? `: ${insertError.message}` : ""
-      }. Regenerate the website or restore another version to recover.`,
+      error:
+        "Restore failed while writing files. Regenerate the website or restore another version to recover.",
     };
   }
 
@@ -165,9 +164,7 @@ export async function restoreVersionAction(
     .maybeSingle();
   if (versionError || !newVersion) {
     notes.push(
-      `Files were restored but the new version snapshot failed${
-        versionError ? `: ${versionError.message}` : ""
-      }.`,
+      "Files were restored, but the new version snapshot could not be stored.",
     );
   }
 

@@ -142,7 +142,7 @@ export async function runAiEdit(
       });
     if (versionError) {
       notes.push(
-        `Edit was saved but the version snapshot failed: ${versionError.message}`,
+        "The edit was saved, but the version snapshot could not be stored.",
       );
     }
 
@@ -190,9 +190,7 @@ export async function runAiEdit(
     if (error instanceof AiError) return aiFailureResponse(error);
     return aiErrorResponse(
       500,
-      `The ${input.kind} failed while saving files: ${
-        error instanceof Error ? error.message : "unknown error"
-      }. Your previous version is unchanged.`,
+`The ${input.kind} failed while saving files. Your previous version is unchanged — please try again.`,
     );
   }
 }

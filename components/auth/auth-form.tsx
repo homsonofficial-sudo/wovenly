@@ -48,11 +48,14 @@ export function AuthForm({
   next,
   notice,
   configured,
+  demoEmail,
 }: {
   mode: AuthMode;
   next?: string;
   notice?: string;
   configured: boolean;
+  /** Public demo account email, when the owner has enabled the demo. */
+  demoEmail?: string | null;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +122,13 @@ export function AuthForm({
               paused in this preview. The setup takes a few minutes — see{" "}
               <span className="font-mono text-xs">docs/01-supabase-setup.md</span>.
             </span>
+          </p>
+        )}
+        {mode === "login" && demoEmail && (
+          <p className="rounded-[10px] border border-accent/30 bg-accent/10 px-3 py-2.5 text-sm text-foreground">
+            <span className="font-medium">Try the demo:</span> sign in with{" "}
+            <span className="font-mono text-[13px]">{demoEmail}</span> and the
+            demo password from the project README / owner.
           </p>
         )}
         {notice && !success && (

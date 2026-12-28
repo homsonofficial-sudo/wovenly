@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { projectIdSchema } from "@/lib/validations/project";
 import { AiError, type AiUsage } from "./gemini";
+import { checkAiCooldown } from "./cooldown";
 
 /**
  * Shared plumbing for /api/ai/* route handlers: auth, ownership,
@@ -50,8 +51,24 @@ export function aiFailureResponse(error: unknown) {
 }
 
 
+/** Max JSON body for AI routes (instructions are capped at 2000 chars). */
+export const MAX_AI_BODY_BYTES = 65_536;
+
+/** Parse a JSON body with a size cap; null when invalid or oversized. */
+export async function parseAiBody(request: Request): Promise<unknown> {
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > MAX_AI_BODY_BYTES) return null;
+  try {
+    const text = await request.text();
+    if (text.length > MAX_AI_BODY_BYTES) return null;
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Authenticate, load the owned project, and enforce the daily cap.
+ * Authenticate, load the owned project, and enforce the AI cooldown.
  * Returns either the context or a ready-to-return error response.
  * Another user's project is a 404 (no existence leak).
  */
@@ -78,6 +95,16 @@ export async function requireAiContext(
     return {
       ok: false,
       response: aiErrorResponse(401, "Please sign in again to continue."),
+    };
+
+  const waitMs = checkAiCooldown(user.id);
+  if (waitMs > 0)
+    return {
+      ok: false,
+      response: aiErrorResponse(
+        429,
+        "One AI request at a time — please wait a few seconds and try again.",
+      ),
     };
 
   const { data: project } = await supabase
