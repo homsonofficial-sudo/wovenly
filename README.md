@@ -36,8 +36,8 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   primary model with automatic fallback chain (Gemini Flash-Lite, then
   OpenRouter free models when configured) on quota/overload/timeout,
   honest quota/error
-  states, fair per-user daily cap (6 AI calls/user/day) so one user
-  can't drain the shared free quota. Setup:
+  states. No in-app per-user cap — provider quotas are the only limit.
+  Setup:
   [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md). (BYOK — users
   bringing their own API key — is planned for later.)
 - Cross-user RLS verification script + guide:

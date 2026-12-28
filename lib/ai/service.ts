@@ -2,19 +2,13 @@ import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { projectIdSchema } from "@/lib/validations/project";
 import { AiError, type AiUsage } from "./gemini";
-import {
-  dailyLimitMessage,
-  isOverDailyLimit,
-  startOfUtcDay,
-} from "./limits";
 
 /**
  * Shared plumbing for /api/ai/* route handlers: auth, ownership,
- * daily usage cap (usage_records-backed), and usage/conversation
- * recording. Every AI route goes through here.
+ * and usage/conversation recording. Every AI route goes through here.
+ * No per-user daily cap (removed at owner's request); provider quotas
+ * and the fallback chain are the only limits.
  */
-
-export { PER_USER_DAILY_AI_LIMIT } from "./limits";
 
 export interface AiProject {
   id: string;
@@ -98,19 +92,6 @@ export async function requireAiContext(
       response: aiErrorResponse(404, "Project not found."),
     };
 
-  // Fair-use cap: the platform Gemini quota is shared by all users,
-  // so each user gets a small daily allowance (see lib/ai/limits.ts).
-  const { count } = await supabase
-    .from("usage_records")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", user.id)
-    .gte("created_at", startOfUtcDay().toISOString());
-  if (isOverDailyLimit(count ?? 0)) {
-    return {
-      ok: false,
-      response: aiErrorResponse(429, dailyLimitMessage()),
-    };
-  }
 
   return {
     ok: true,

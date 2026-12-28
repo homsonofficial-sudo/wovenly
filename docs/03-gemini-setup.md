@@ -43,13 +43,11 @@ For local development, put the same lines in `.env.local`
   the primary model's daily quota is exhausted, Wovenly automatically
   retries once on the fallback and tells you it did. Quality is a bit
   lower; availability is much higher.
-- The quota above is **shared by all users** (one platform key), so
-  Wovenly caps each user at **6 AI calls/day** in-app
-  (`PER_USER_DAILY_AI_LIMIT` in `lib/ai/limits.ts`; plan, generate and
-  regenerations each count as one call, recorded in `usage_records`).
-  A user who hits their cap sees a clear "today's free generation
-  limit" message and can generate again tomorrow — other users keep
-  their own allowance. Note the primary model's ~20/day is shared, so
+- The quota above is **shared by all users** (one platform key) and
+  there is no in-app per-user cap, so one heavy user can drain the
+  shared free quota for everyone until it resets. Usage is still
+  recorded in `usage_records` for visibility. Note the primary
+  model's ~20/day is shared, so
   busy days will mostly run on the Flash-Lite fallback.
 - When quota is truly exhausted, the UI shows a clear quota error —
   never a fake success.
