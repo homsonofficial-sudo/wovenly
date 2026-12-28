@@ -38,7 +38,7 @@ export function PromptPreview() {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground">
             <Sparkles className="size-3.5 text-mint" aria-hidden="true" />
-            Preview of the workspace — generation arrives in Milestone 3
+            Describe it, approve the plan, get real website files
           </p>
           <Button type="submit" size="lg">
             Start weaving
