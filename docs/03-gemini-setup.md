@@ -79,6 +79,14 @@ names the failure instead of switching. Without the key, the
 picker shows Nemotron as "not configured" and Auto runs
 Gemini-only.
 
+Nemotron streams slowly (~54 tok/s), so whenever it serves a
+generation or edit — strict choice, or Auto reaching the
+OpenRouter step — Wovenly uses a **compact profile**: generation
+is capped at 5 files / ~16,000 characters with concise CSS and no
+README (Gemini: 8 files / 32,000), and edits return at most 3
+changed files / ~12,000 characters. Plans are already small and
+use the same prompt for every model.
+
 **Removed (2026-12-28):** the direct NVIDIA NIM integration
 (`integrate.api.nvidia.com`) and the earlier OpenRouter free
 models (Flint/GLM) — Nemotron via NIM never completed a request

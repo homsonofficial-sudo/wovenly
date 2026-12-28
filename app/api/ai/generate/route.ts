@@ -3,7 +3,7 @@ import { z } from "zod";
 import { languageForPath, sanitizePackageJson } from "@/lib/ai/files";
 import { generateText, AiError } from "@/lib/ai/gemini";
 import { validateGeneratedFiles } from "@/lib/ai/parse-files";
-import { GENERATE_SYSTEM_PROMPT, generateUserPrompt } from "@/lib/ai/prompts";
+import { generateSystemPrompt, generateUserPrompt } from "@/lib/ai/prompts";
 import {
   aiErrorResponse,
   parseAiBody,
@@ -71,12 +71,24 @@ export async function POST(request: Request) {
     const { data, usage, usedFallback, fallbackNotice } =
       await generateText({
         modelChoice: parsed.data.model,
-      systemInstruction: GENERATE_SYSTEM_PROMPT,
+      systemInstruction: generateSystemPrompt(),
       prompt: generateUserPrompt({
         name: ctx.project.name,
         description: ctx.project.description,
         prompt: prompt.slice(0, 4000),
         plan,
+      }),
+      // Compact profile for slow steps (strict Nemotron, or Auto
+      // reaching OpenRouter): 5 files / ~16k chars / no README.
+      buildPrompt: ({ compact }) => ({
+        systemInstruction: generateSystemPrompt({ compact }),
+        prompt: generateUserPrompt({
+          name: ctx.project.name,
+          description: ctx.project.description,
+          prompt: prompt.slice(0, 4000),
+          plan,
+          compact,
+        }),
       }),
       validate: validateGeneratedFiles,
       repairHint:

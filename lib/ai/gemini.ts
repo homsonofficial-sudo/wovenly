@@ -5,6 +5,7 @@ import {
   fallbackNotice,
   modelLabel,
   orderedModelIds,
+  usesCompactProfile,
   type ConcreteModelId,
   type ModelChoiceId,
 } from "./models";
@@ -30,6 +31,8 @@ import {
  * strict: only that model, never another model. Its first attempt
  * gets nearly the whole deadline; only fast failures retry, up to 3
  * attempts total (repair retries count as attempts).
+ * Slow steps (Nemotron Super) use the compact prompt profile via
+ * buildPrompt; Gemini steps use the full profile.
  * Planning uses JSON (generateJson); website generation uses plain
  * text in a delimiter file format (generateText + lib/ai/parse-files)
  * because multi-file code inside one JSON string breaks on escaping
@@ -375,6 +378,18 @@ export interface GenerateOptions {
   modelChoice?: ModelChoiceId;
   systemInstruction: string;
   prompt: string;
+  /**
+   * Optional per-step prompt builder. Called with the chain step's
+   * model and whether it uses the compact profile (slow free
+   * models — see usesCompactProfile), so a strict Nemotron choice
+   * and Auto reaching the OpenRouter step both get the compact
+   * prompt, while Gemini steps keep the full one. When omitted,
+   * systemInstruction/prompt are used for every step.
+   */
+  buildPrompt?: (input: {
+    compact: boolean;
+    choiceId: ConcreteModelId;
+  }) => { systemInstruction: string; prompt: string };
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
@@ -709,7 +724,30 @@ async function runAiChain<T>(
   let stepIndex = 0;
   let repairedOnStep = false;
   const overloadRetriedSteps = new Set<number>();
-  let prompt = options.prompt;
+  // Per-step prompt: compact profile for slow models, full for
+  // Gemini. Cached per model; repair retries rebuild from the
+  // current step's base prompt so instructions never nest and a
+  // chain advance switches profile with the model.
+  const promptCache = new Map<
+    ConcreteModelId,
+    { systemInstruction: string; prompt: string }
+  >();
+  const basePromptFor = (step: ChainStep) => {
+    const cached = promptCache.get(step.choiceId);
+    if (cached) return cached;
+    const built = options.buildPrompt
+      ? options.buildPrompt({
+          compact: usesCompactProfile(step.choiceId),
+          choiceId: step.choiceId,
+        })
+      : {
+          systemInstruction: options.systemInstruction,
+          prompt: options.prompt,
+        };
+    promptCache.set(step.choiceId, built);
+    return built;
+  };
+  let prompt = basePromptFor(steps[0]).prompt;
   let lastInvalidText = "";
   let lastProblem = "";
   const maxCalls = strict ? STRICT_MAX_ATTEMPTS : MAX_CALLS;
@@ -781,9 +819,14 @@ async function runAiChain<T>(
         step.client,
         {
           model: step.model,
-          systemInstruction: options.systemInstruction,
+          systemInstruction: basePromptFor(step).systemInstruction,
           prompt,
-          maxOutputTokens: options.maxOutputTokens,
+          // Compact steps get a smaller output ceiling to match
+          // their ~16k-char budget (~4-5k tokens); full steps keep
+          // the caller's budget.
+          maxOutputTokens: usesCompactProfile(step.choiceId)
+            ? Math.min(options.maxOutputTokens, 8_192)
+            : options.maxOutputTokens,
           format: options.format,
           signal: new AbortController().signal,
         },
@@ -830,7 +873,7 @@ async function runAiChain<T>(
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
-        prompt = options.prompt;
+        prompt = basePromptFor(steps[stepIndex]).prompt;
         continue;
       }
       throw finalChainError(failures, lastError, step.model);
@@ -861,7 +904,7 @@ async function runAiChain<T>(
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
-        prompt = options.prompt;
+        prompt = basePromptFor(steps[stepIndex]).prompt;
         continue;
       }
       throw finalChainError(failures, lastError, step.model);
@@ -905,7 +948,7 @@ async function runAiChain<T>(
       // instructions never nest.
       failures.push(invalidFailure);
       if (await strictRetryBackoff(invalidFailure.elapsedMs)) {
-        prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
+        prompt = `${basePromptFor(step).prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
         continue;
       }
       console.error(
@@ -927,7 +970,7 @@ async function runAiChain<T>(
       retryRemainingMs > MIN_RETRY_REMAINING_MS
     ) {
       repairedOnStep = true;
-      prompt = `${options.prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
+      prompt = `${basePromptFor(step).prompt}\n\nYour previous response was rejected because ${validated.problem}. ${options.repairSuffix(validated.problem)}`;
       continue;
     }
     if (
@@ -938,7 +981,7 @@ async function runAiChain<T>(
       failures.push(invalidFailure);
       stepIndex++;
       repairedOnStep = false;
-      prompt = options.prompt;
+      prompt = basePromptFor(steps[stepIndex]).prompt;
       continue;
     }
     // Diagnostics (server logs only): a short sanitized head/tail of

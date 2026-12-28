@@ -88,6 +88,20 @@ export function modelLabel(id: ModelChoiceId): string {
 }
 
 /**
+ * Whether a concrete model needs the compact generation profile.
+ * Nemotron Super streams at roughly 54 tok/s on the free OpenRouter
+ * endpoint, so a full-size (32k-char) generation cannot finish
+ * inside the route deadline; it gets a smaller prompt budget
+ * (fewer files, ~16k chars, concise CSS, no README). Gemini models
+ * are fast enough for the full profile. Applied per chain step, so
+ * it covers both a strict Nemotron choice and Auto reaching the
+ * OpenRouter step.
+ */
+export function usesCompactProfile(id: ConcreteModelId): boolean {
+  return id === "nemotron-super";
+}
+
+/**
  * Concrete models to try for a choice. "auto" is the full default
  * fallback order; a specific choice is strict and returns only that
  * model (the chain retries it, never switches).

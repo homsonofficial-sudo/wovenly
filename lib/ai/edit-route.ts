@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   buildEditPrompt,
-  EDIT_SYSTEM_PROMPT,
-  REPAIR_SYSTEM_PROMPT,
+  editSystemPrompt,
   validateEditOutput,
   type EditHistoryMessage,
 } from "./edit";
@@ -90,8 +89,7 @@ export async function runAiEdit(
     const { data, usage, usedFallback, fallbackNotice } =
       await generateText({
         modelChoice: input.model,
-      systemInstruction:
-        input.kind === "repair" ? REPAIR_SYSTEM_PROMPT : EDIT_SYSTEM_PROMPT,
+      systemInstruction: editSystemPrompt({ mode: input.kind }),
       prompt: buildEditPrompt({
         projectName: ctx.project.name,
         planSummary: plan
@@ -101,6 +99,22 @@ export async function runAiEdit(
         history,
         instruction: input.instruction,
         mode: input.kind,
+      }),
+      // Compact profile for slow steps: fewer changed files,
+      // ~12k-char output, concise CSS, smaller context.
+      buildPrompt: ({ compact }) => ({
+        systemInstruction: editSystemPrompt({ mode: input.kind, compact }),
+        prompt: buildEditPrompt({
+          projectName: ctx.project.name,
+          planSummary: plan
+            ? `${plan.siteName} — ${plan.tagline}. ${plan.summary}`
+            : null,
+          files: existing,
+          history,
+          instruction: input.instruction,
+          mode: input.kind,
+          compact,
+        }),
       }),
       validate: (text) => validateEditOutput(text, existing),
       repairHint:
