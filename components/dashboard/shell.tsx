@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { BarChart3, FolderOpen, LayoutDashboard, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
+import { MobileTabBar, SidebarNav } from "@/components/dashboard/nav";
 import { Logo } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { initials } from "@/lib/utils";
@@ -20,27 +20,7 @@ export function DashboardShell({
         <div className="flex h-16 items-center border-b border-border px-5">
           <Logo href="/dashboard" />
         </div>
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Workspace">
-          <Link
-            href="/dashboard"
-            className="flex min-h-10 items-center gap-2.5 rounded-[10px] border border-accent/25 bg-elevated px-3 py-2 text-sm font-medium"
-          >
-            <LayoutDashboard className="size-4 text-accent" aria-hidden="true" />
-            Dashboard
-          </Link>
-          <Link
-            href="/dashboard"
-            className="flex min-h-10 items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground transition-colors duration-200 hover:bg-elevated hover:text-foreground"
-          >
-            <FolderOpen className="size-4" aria-hidden="true" />
-            Websites
-          </Link>
-          <span className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground">
-            <BarChart3 className="size-4" aria-hidden="true" />
-            Usage
-            <span className="ml-auto font-mono text-[11px]">soon</span>
-          </span>
-        </nav>
+        <SidebarNav />
         <div className="border-t border-border p-4">
           <div className="flex items-center gap-3">
             <span
@@ -80,10 +60,11 @@ export function DashboardShell({
             </Button>
           </form>
         </header>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-28 pt-10 sm:px-6 md:pb-10">
           {children}
         </main>
       </div>
+      <MobileTabBar />
     </div>
   );
 }

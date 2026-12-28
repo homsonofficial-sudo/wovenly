@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { CheckCircle2, MailCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -90,11 +91,14 @@ export function AuthForm({
         setSuccess(result.message ?? "Done.");
         setNeedsVerification(Boolean(result.needsVerification));
       }
-    } catch {
-      // Server actions that redirect throw internally; Next handles those.
-      // Anything reaching here is an unexpected failure.
+      setPending(false);
+    } catch (error) {
+      // Successful login/register/reset redirect from the server action,
+      // which Next signals by throwing. That throw must propagate —
+      // catching it here flashed "Something went wrong" on the login
+      // page for a moment before navigation to the dashboard landed.
+      unstable_rethrow(error);
       setError("Something went wrong. Please try again.");
-    } finally {
       setPending(false);
     }
   }

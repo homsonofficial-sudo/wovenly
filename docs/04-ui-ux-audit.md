@@ -91,3 +91,31 @@ Vercel / v0-grade polish without touching functionality.
 P0 1–3, P1 4–10, P2 11–16, 18, 20, and mobile composer CTA. Deferred:
 visual element selection, asset uploads, version diff (product features,
 not polish), custom illustration set, light theme.
+
+## Follow-up audit (live, 2026-12-28) — navigation
+
+Found by logging in as a real user after the polish pass:
+
+21. **"Websites" sidebar item went nowhere new**: it linked to
+    `/dashboard`, same as Dashboard, so tapping it on the dashboard
+    appeared broken. Fixed: real `/dashboard/websites` page listing
+    all websites with search/sort; dashboard now shows welcome +
+    recent 6 + "View all websites". Old `?q=&sort=` dashboard links
+    redirect to the websites page.
+22. **Dead "Usage soon" item**: non-clickable placeholder. Fixed:
+    real `/dashboard/usage` page from `usage_records` (calls this
+    month by kind/model, tokens, success/failure).
+23. **No mobile navigation**: sidebar hidden on phones left only
+    logo + sign out. Fixed: fixed bottom tab bar (Home / Websites /
+    New, 56px targets, safe-area padding, active state); content
+    padded so nothing hides behind it. Workspace route does not use
+    the dashboard shell, so no tab bar there.
+24. **Login error flash**: successful login briefly showed
+    "Something went wrong. Please try again." Cause: the auth form's
+    try/catch swallowed Next's redirect throw from the server action
+    and set an error state before navigation landed. Fixed with
+    `unstable_rethrow` so redirects propagate; genuine errors still
+    show, and the button stays in its pending state during redirect.
+25. Sidebar active state was hardcoded to Dashboard. Fixed: client
+    nav with `usePathname`; project pages highlight Websites, the
+    create page highlights New website.
