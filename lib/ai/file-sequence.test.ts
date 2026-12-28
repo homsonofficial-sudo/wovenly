@@ -60,8 +60,8 @@ describe("file sequence", () => {
     ]);
     expect(FILE_SEQUENCE.at(-1)?.templated).toBe(true);
     // Largest file fits a slow model inside one route request.
-    expect(FILE_SEQUENCE[2].maxChars).toBe(3_500);
-    expect(FILE_SEQUENCE[3].maxChars).toBe(2_500);
+    expect(FILE_SEQUENCE[2].maxChars).toBe(9_000);
+    expect(FILE_SEQUENCE[3].maxChars).toBe(6_000);
   });
 
   it("only Nemotron uses file-by-file", () => {
@@ -211,7 +211,7 @@ describe("single-file validation", () => {
 
   it("prompts carry the budget, plan and previous-file summaries", () => {
     const spec = FILE_SEQUENCE[3];
-    expect(singleFileSystemPrompt(spec)).toContain("2,500 characters");
+    expect(singleFileSystemPrompt(spec)).toContain("6,000 characters");
     const prompt = singleFileUserPrompt({
       file: spec,
       name: "Assam",
