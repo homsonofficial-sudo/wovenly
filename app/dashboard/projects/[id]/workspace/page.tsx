@@ -44,6 +44,43 @@ export default async function WorkspacePage({
     content: row.content as string,
   }));
 
+  // AI chat history (project's first conversation, same one the AI
+  // routes append to). Latest 50 messages, oldest first for display.
+  const { data: conversation } = await supabase
+    .from("ai_conversations")
+    .select("id")
+    .eq("project_id", id)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  let initialMessages: {
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    changedPaths?: string[];
+  }[] = [];
+  if (conversation) {
+    const { data: messageRows } = await supabase
+      .from("ai_messages")
+      .select("id, role, content, operations")
+      .eq("conversation_id", conversation.id)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    initialMessages = [...(messageRows ?? [])]
+      .reverse()
+      .filter((row) => row.role === "user" || row.role === "assistant")
+      .map((row) => ({
+        id: row.id as string,
+        role: row.role as "user" | "assistant",
+        content: row.content as string,
+        changedPaths: Array.isArray(row.operations)
+          ? (row.operations as { path?: unknown }[])
+              .map((op) => op.path)
+              .filter((path): path is string => typeof path === "string")
+          : undefined,
+      }));
+  }
+
   if (files.length === 0) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-start justify-center px-4 py-16 sm:px-6">
@@ -79,6 +116,7 @@ export default async function WorkspacePage({
         projectName={project.name}
         status={project.status}
         initialFiles={files}
+        initialMessages={initialMessages}
       />
     </main>
   );

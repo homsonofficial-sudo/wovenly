@@ -9,7 +9,7 @@ It is a portfolio project built phase by phase to a production standard:
 no fake features, no feature shown as working before it actually works.
 The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
 
-## Status: Milestone 4 — workspace with live preview and code editor
+## Status: Milestone 5 — AI editing chat and repair
 
 Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
 
@@ -48,14 +48,22 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   on the server); editor edits preview live and **Save changes**
   persists them owner-scoped with the same path/dependency
   validation as generation, as a new version snapshot.
+- **AI editing chat + repair** (Milestone 5): in the workspace, ask
+  for a change in plain words ("make the hero dark") — the AI gets
+  the current files plus recent chat history and returns only changed
+  or new files (delimiter format, same validation as generation);
+  omitted files are preserved untouched (no deletions), each edit is
+  a new version snapshot, and a failed edit leaves the previous
+  version live with the honest provider error shown. When the
+  preview itself errors, a **Fix with AI** button sends the error to
+  `POST /api/ai/repair` for a minimal fix. Unsaved manual edits block
+  AI edits until saved, so neither overwrites the other.
 - Cross-user RLS verification script + guide:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
   (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
 
 **What's next:**
 
-- **Milestone 5** — AI editing engine: context-aware chat edits with
-  a repair loop.
 - Later milestones: visual element selection, assets, version
   compare/restore, ZIP export, production hardening.
 

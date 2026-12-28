@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
 import type { ProjectStatus } from "@/lib/validations/project";
 import type { WorkspaceFile } from "@/lib/workspace/sandpack";
+import type { ChatMessage } from "./chat-types";
 
 // Sandpack + Monaco are browser-only; load the workspace client-side
 // so neither touches SSR.
@@ -25,6 +26,7 @@ export function WorkspaceLoader(props: {
   projectName: string;
   status: ProjectStatus;
   initialFiles: WorkspaceFile[];
+  initialMessages: ChatMessage[];
 }) {
   return <Workspace {...props} />;
 }
