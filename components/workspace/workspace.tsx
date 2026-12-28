@@ -29,6 +29,7 @@ import {
 import { saveProjectFilesAction } from "@/actions/workspace";
 import { restoreVersionAction } from "@/actions/versions";
 import { StatusBadge } from "@/components/projects/project-ui";
+import { ModelPicker, useModelChoice } from "@/components/ai/model-picker";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ChatMessage } from "./chat-types";
@@ -183,6 +184,7 @@ export function Workspace({
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [instruction, setInstruction] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const [modelChoice, setModelChoice] = useModelChoice();
   const [aiError, setAiError] = useState<string | null>(null);
   const [lastFailed, setLastFailed] = useState<{
     kind: "edit" | "repair";
@@ -299,8 +301,8 @@ export function Workspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           kind === "repair"
-            ? { projectId, errorMessage: trimmed }
-            : { projectId, instruction: trimmed },
+            ? { projectId, errorMessage: trimmed, model: modelChoice }
+            : { projectId, instruction: trimmed, model: modelChoice },
         ),
       });
       const data = (await response.json().catch(() => null)) as {
@@ -309,6 +311,7 @@ export function Workspace({
         summary?: string;
         versionNumber?: number;
         usedFallback?: boolean;
+        fallbackNotice?: string | null;
         notes?: string[];
         changedPaths?: string[];
         files?: { path: string; content: string }[];
@@ -358,7 +361,7 @@ export function Workspace({
           id: `local-${Date.now()}-assistant`,
           role: "assistant",
           content: `${data.summary ?? "Done."} (version ${data.versionNumber})${
-            data.usedFallback ? " A fallback AI model was used." : ""
+            data.fallbackNotice ? ` ${data.fallbackNotice}` : ""
           }${data.notes?.length ? ` ${data.notes.join(" ")}` : ""}`,
           changedPaths: data.changedPaths ?? changedFiles.map((f) => f.path),
         },
@@ -752,6 +755,15 @@ export function Workspace({
               </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
+                <div className="border-b border-border px-3 py-2.5">
+                  <ModelPicker
+                    id="workspace-model"
+                    value={modelChoice}
+                    onChange={setModelChoice}
+                    disabled={aiBusy}
+                    compact
+                  />
+                </div>
                 <div
                   ref={chatScrollRef}
                   className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"

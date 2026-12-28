@@ -17,6 +17,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { WebsitePlan } from "@/lib/validations/plan";
+import { ModelPicker, useModelChoice } from "@/components/ai/model-picker";
+import type { ModelChoiceId } from "@/lib/ai/models";
 
 export interface ProjectFileSummary {
   path: string;
@@ -25,11 +27,15 @@ export interface ProjectFileSummary {
 
 type Busy = "plan" | "generate" | null;
 
-async function postJson(url: string, projectId: string) {
+async function postJson(
+  url: string,
+  projectId: string,
+  model: ModelChoiceId,
+) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ projectId }),
+    body: JSON.stringify({ projectId, model }),
   });
   const data = (await response.json().catch(() => null)) as
     | { ok: boolean; error?: string; [key: string]: unknown }
@@ -64,17 +70,18 @@ export function AiPanel({
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [modelChoice, setModelChoice] = useModelChoice();
 
   async function runPlan() {
     setBusy("plan");
     setError(null);
     setNotice(null);
     try {
-      const data = await postJson("/api/ai/plan", projectId);
+      const data = await postJson("/api/ai/plan", projectId, modelChoice);
       setPlan(data.plan as WebsitePlan);
       setNotice(
-        data.usedFallback
-          ? "Plan ready (generated with the fallback model — today's primary free quota was used up)."
+        data.fallbackNotice
+          ? `Plan ready. ${data.fallbackNotice as string}`
           : "Plan ready. Review it below, then generate your website.",
       );
       router.refresh();
@@ -90,13 +97,13 @@ export function AiPanel({
     setError(null);
     setNotice(null);
     try {
-      const data = await postJson("/api/ai/generate", projectId);
+      const data = await postJson("/api/ai/generate", projectId, modelChoice);
       setFiles(data.files as ProjectFileSummary[]);
       const notes = (data.notes as string[] | undefined) ?? [];
       setNotice(
         `Website generated — version ${data.versionNumber as number}, ${
           (data.files as unknown[]).length
-        } files.${data.usedFallback ? " (Fallback model used — primary free quota was used up.)" : ""}${
+        } files.${data.fallbackNotice ? ` ${data.fallbackNotice as string}` : ""}${
           notes.length ? ` Notes: ${notes.join(" ")}` : ""
         }`,
       );
@@ -136,6 +143,13 @@ export function AiPanel({
           </p>
         ) : (
           <>
+            <ModelPicker
+              id="ai-panel-model"
+              value={modelChoice}
+              onChange={setModelChoice}
+              disabled={busy !== null || !aiConfigured}
+              className="mt-4 max-w-md"
+            />
             <div className="mt-4 flex flex-wrap gap-3">
               <Button
                 type="button"

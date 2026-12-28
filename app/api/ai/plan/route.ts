@@ -11,10 +11,14 @@ import {
   requireAiContext,
 } from "@/lib/ai/service";
 import { planSchema } from "@/lib/validations/plan";
+import { modelChoiceSchema } from "@/lib/ai/models";
 
 export const maxDuration = 60;
 
-const bodySchema = z.object({ projectId: z.string() });
+const bodySchema = z.object({
+  projectId: z.string(),
+  model: modelChoiceSchema.optional(),
+});
 
 export async function POST(request: Request) {
   const body = await parseAiBody(request);
@@ -35,7 +39,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { data: plan, usage, usedFallback } = await generateJson({
+    const { data: plan, usage, usedFallback, fallbackNotice } =
+      await generateJson({
+        modelChoice: parsed.data.model,
       systemInstruction: PLAN_SYSTEM_PROMPT,
       prompt: planUserPrompt({
         name: ctx.project.name,
@@ -64,7 +70,14 @@ export async function POST(request: Request) {
       `Plan my website: ${prompt}`,
       `Plan ready for "${plan.siteName}" — ${plan.sections.length} sections.`,
     );
-    return NextResponse.json({ ok: true, plan, usedFallback });
+    return NextResponse.json({
+      ok: true,
+      plan,
+      usedFallback,
+      fallbackNotice,
+      model: usage.model,
+      requestedModel: parsed.data.model ?? "auto",
+    });
   } catch (error) {
     await recordUsage(
       ctx,

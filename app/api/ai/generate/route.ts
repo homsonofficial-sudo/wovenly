@@ -13,10 +13,14 @@ import {
   requireAiContext,
 } from "@/lib/ai/service";
 import { parseStoredPlan } from "@/lib/validations/plan";
+import { modelChoiceSchema } from "@/lib/ai/models";
 
 export const maxDuration = 60;
 
-const bodySchema = z.object({ projectId: z.string() });
+const bodySchema = z.object({
+  projectId: z.string(),
+  model: modelChoiceSchema.optional(),
+});
 
 export async function POST(request: Request) {
   const body = await parseAiBody(request);
@@ -49,7 +53,9 @@ export async function POST(request: Request) {
   try {
     // Delimiter file format, not JSON: multi-file code inside one
     // JSON string breaks on escaping/truncation (see parse-files.ts).
-    const { data, usage, usedFallback } = await generateText({
+    const { data, usage, usedFallback, fallbackNotice } =
+      await generateText({
+        modelChoice: parsed.data.model,
       systemInstruction: GENERATE_SYSTEM_PROMPT,
       prompt: generateUserPrompt({
         name: ctx.project.name,
@@ -126,6 +132,9 @@ export async function POST(request: Request) {
       summary: data.summary,
       versionNumber,
       usedFallback,
+      fallbackNotice,
+      model: usage.model,
+      requestedModel: parsed.data.model ?? "auto",
       notes,
       files: files.map((f) => ({ path: f.path, size: f.content.length })),
     });

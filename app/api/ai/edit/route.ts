@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { editInstructionSchema } from "@/lib/ai/edit";
 import { runAiEdit } from "@/lib/ai/edit-route";
+import { modelChoiceSchema } from "@/lib/ai/models";
 import { aiErrorResponse, parseAiBody, requireAiContext } from "@/lib/ai/service";
 
 export const maxDuration = 60;
@@ -8,6 +9,7 @@ export const maxDuration = 60;
 const bodySchema = z.object({
   projectId: z.string(),
   instruction: editInstructionSchema,
+  model: modelChoiceSchema.optional(),
 });
 
 export async function POST(request: Request) {
@@ -29,6 +31,7 @@ export async function POST(request: Request) {
     kind: "edit",
     instruction,
     userContent: instruction,
+    model: parsed.data.model,
     versionLabel: `AI edit: ${instruction.slice(0, 120)}`,
   });
 }

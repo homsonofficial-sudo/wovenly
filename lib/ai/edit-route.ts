@@ -16,6 +16,7 @@ import {
   type AiContext,
 } from "./service";
 import { parseStoredPlan } from "@/lib/validations/plan";
+import type { ModelChoiceId } from "./models";
 
 /**
  * Shared pipeline for POST /api/ai/edit and /api/ai/repair (M5).
@@ -33,6 +34,8 @@ export async function runAiEdit(
     instruction: string;
     /** What is stored as the user message in chat history. */
     userContent: string;
+    /** User's model choice (chosen first, others fall back). */
+    model?: ModelChoiceId;
     /** Version snapshot label, e.g. `AI edit: make hero dark`. */
     versionLabel: string;
   },
@@ -83,7 +86,9 @@ export async function runAiEdit(
   const plan = parseStoredPlan(ctx.project.plan);
 
   try {
-    const { data, usage, usedFallback } = await generateText({
+    const { data, usage, usedFallback, fallbackNotice } =
+      await generateText({
+        modelChoice: input.model,
       systemInstruction:
         input.kind === "repair" ? REPAIR_SYSTEM_PROMPT : EDIT_SYSTEM_PROMPT,
       prompt: buildEditPrompt({
@@ -170,6 +175,9 @@ export async function runAiEdit(
       summary: data.summary,
       versionNumber,
       usedFallback,
+      fallbackNotice,
+      model: usage.model,
+      requestedModel: input.model ?? "auto",
       notes,
       changedPaths: data.changedPaths,
       addedPaths: data.addedPaths,

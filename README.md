@@ -32,6 +32,9 @@ error states when free-tier AI providers are busy. The full plan is in
   "add a pricing section". Only the needed files change; everything
   else is preserved. If the preview ever breaks, **Fix with AI** sends
   the error for a minimal repair.
+- **Pick your AI model.** Auto, Gemini Flash / Flash-Lite, NVIDIA
+  Nemotron 3.5 Super, or GLM 5.3 free — your choice runs first, and
+  if it's busy another free model answers (the app tells you which).
 - **Version history.** Every generation, save, AI edit and restore is a
   snapshot. Restore any version — history is append-only, nothing is
   ever deleted.

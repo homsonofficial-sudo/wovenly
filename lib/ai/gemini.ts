@@ -10,6 +10,14 @@ import {
   isOpenRouterConfigured,
   openRouterModel,
 } from "./openrouter";
+import {
+  DEFAULT_MODEL_CHOICE,
+  fallbackNotice,
+  modelLabel,
+  orderedModelIds,
+  type ConcreteModelId,
+  type ModelChoiceId,
+} from "./models";
 
 /**
  * Server-only Gemini service layer.
@@ -321,6 +329,8 @@ async function callWithTimeout(
 }
 
 export interface GenerateOptions {
+  /** User's model choice; chosen model runs first, rest fall back. */
+  modelChoice?: ModelChoiceId;
   systemInstruction: string;
   prompt: string;
   maxOutputTokens: number;
@@ -358,9 +368,16 @@ export interface GenerateResult<T> {
   usage: AiUsage;
   usedFallback: boolean;
   provider: AiProvider;
+  /** What the user asked for ("auto" when unspecified). */
+  requestedModel: ModelChoiceId;
+  /** Catalog id of the model that actually answered. */
+  actualModelChoice: ConcreteModelId;
+  /** Notice naming chosen vs actual model when a fallback answered. */
+  fallbackNotice: string | null;
 }
 
 interface ChainStep {
+  choiceId: ConcreteModelId;
   provider: AiProvider;
   model: string;
   timeoutMs: number;
@@ -502,7 +519,8 @@ function finalChainError(
 /**
  * Shared provider chain for JSON (planning) and text (generation).
  * - No provider key configured -> AiError not_configured (no network call).
- * - Chain: Gemini primary -> Gemini fallback -> NVIDIA Nemotron (if
+ * - Chain: user's chosen model first (default Auto = Gemini primary
+ *   -> Gemini fallback -> NVIDIA Nemotron (if
  *   key set) -> OpenRouter free (if key set; each skipped silently
  *   when unconfigured). Quota/timeout on one step advances
  *   to the next; a Gemini 503 overload first retries the same step once
@@ -525,26 +543,28 @@ async function runAiChain<T>(
   const { primary, fallback } = geminiModels(env);
   const timeouts = timeoutProfile(options.format);
 
-  const steps: ChainStep[] = [];
+  const modelChoice = options.modelChoice ?? DEFAULT_MODEL_CHOICE;
+  const available: ChainStep[] = [];
   if (options.client || geminiKey) {
     const client = options.client ?? createGeminiClient(geminiKey);
-    steps.push({
+    available.push({
+      choiceId: "gemini-flash",
       provider: "gemini",
       model: primary,
       timeoutMs: timeouts.primaryMs,
       client,
     });
-    if (fallback !== primary) {
-      steps.push({
-        provider: "gemini",
-        model: fallback,
-        timeoutMs: timeouts.fallbackMs,
-        client,
-      });
-    }
+    available.push({
+      choiceId: "gemini-flash-lite",
+      provider: "gemini",
+      model: fallback,
+      timeoutMs: timeouts.fallbackMs,
+      client,
+    });
   }
   if (options.nvidiaClient || nvidiaKey) {
-    steps.push({
+    available.push({
+      choiceId: "nemotron-super",
       provider: "nvidia",
       model: nvidiaModel(env),
       timeoutMs: timeouts.nvidiaMs,
@@ -552,12 +572,47 @@ async function runAiChain<T>(
     });
   }
   if (options.openRouterClient || openRouterKey) {
-    steps.push({
+    available.push({
+      choiceId: "glm-free",
       provider: "openrouter",
       model: openRouterModel(env),
       timeoutMs: timeouts.openRouterMs,
       client: options.openRouterClient ?? createOpenRouterClient(openRouterKey),
     });
+  }
+  if (
+    modelChoice !== "auto" &&
+    !available.some((step) => step.choiceId === modelChoice)
+  ) {
+    throw new AiError(
+      "not_configured",
+      `${modelLabel(modelChoice)} isn't configured on the server yet — its provider API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.`,
+    );
+  }
+  // Chosen model first, remaining models in default order; dedupe
+  // identical provider+model steps (env can point both Gemini slots
+  // at the same model).
+  const steps: ChainStep[] = [];
+  for (const choiceId of orderedModelIds(modelChoice)) {
+    const step = available.find((s) => s.choiceId === choiceId);
+    if (!step) continue;
+    if (
+      steps.some(
+        (s) => s.provider === step.provider && s.model === step.model,
+      )
+    ) {
+      continue;
+    }
+    steps.push(step);
+  }
+  if (modelChoice !== "auto" && steps.length > 0) {
+    // The user explicitly picked this model: give it a longer leash
+    // than its fail-fast fallback slot (deadline still caps total).
+    const chosenFloorMs = options.format === "text" ? 25_000 : 18_000;
+    steps[0] = {
+      ...steps[0],
+      timeoutMs: Math.max(steps[0].timeoutMs, chosenFloorMs),
+    };
   }
   if (steps.length === 0) {
     throw new AiError(
@@ -665,11 +720,20 @@ async function runAiChain<T>(
 
     const validated = options.validate(result.text);
     if (validated.ok) {
+      const usedFallback = stepIndex > 0;
       return {
         data: validated.data,
         usage: result.usage,
-        usedFallback: stepIndex > 0,
+        usedFallback,
         provider: step.provider,
+        requestedModel: modelChoice,
+        actualModelChoice: step.choiceId,
+        fallbackNotice: fallbackNotice({
+          choice: modelChoice,
+          usedFallback,
+          actualChoice: step.choiceId,
+          actualModel: result.usage.model,
+        }),
       };
     }
     lastInvalidText = result.text;
