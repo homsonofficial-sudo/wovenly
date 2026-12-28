@@ -122,7 +122,7 @@ export function createNvidiaClient(
                   // (2026-12-28); we want code fast. Top-level fields
                   // in the raw HTTP body (extra_body is SDK-only).
                   chat_template_kwargs: { enable_thinking: true },
-                  reasoning_budget: 2_048,
+                  reasoning_budget: 512,
                   // JSON mode only for planning; generation is plain
                   // text in a delimiter file format. NIM supports
                   // json_object on many models but not all.

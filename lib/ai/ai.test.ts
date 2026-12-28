@@ -982,7 +982,7 @@ describe("createNvidiaClient", () => {
     expect(body.top_p).toBe(0.95);
     expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
     expect(body.temperature).toBe(0.7);
-    expect(body.reasoning_budget).toBe(2_048);
+    expect(body.reasoning_budget).toBe(512);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
   });
