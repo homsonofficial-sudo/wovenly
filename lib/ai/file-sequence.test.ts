@@ -20,6 +20,9 @@ import {
   singleFileSystemPrompt,
   singleFileUserPrompt,
   summarizeFile,
+  templatedFileContent,
+  templatedIndexHtml,
+  templatedMainTsx,
   templatedPackageJson,
   usesFileByFile,
 } from "./file-sequence";
@@ -31,6 +34,7 @@ import {
   validateContinuedFile,
   validateSingleFile,
 } from "./single-file";
+import { truncationProblem } from "./files";
 import type { WebsitePlan } from "@/lib/validations/plan";
 
 const plan: WebsitePlan = {
@@ -54,7 +58,7 @@ const plan: WebsitePlan = {
 };
 
 describe("file sequence", () => {
-  it("orders index -> main -> App -> styles -> templated package.json", () => {
+  it("orders templated index/main -> AI App/styles -> templated package.json", () => {
     expect(FILE_SEQUENCE.map((f) => f.path)).toEqual([
       "index.html",
       "src/main.tsx",
@@ -62,7 +66,15 @@ describe("file sequence", () => {
       "src/styles.css",
       "package.json",
     ]);
-    expect(FILE_SEQUENCE.at(-1)?.templated).toBe(true);
+    // Only App.tsx + styles.css cost an AI request.
+    expect(
+      FILE_SEQUENCE.filter((f) => !f.templated).map((f) => f.path),
+    ).toEqual(["src/App.tsx", "src/styles.css"]);
+    expect(
+      FILE_SEQUENCE.filter((f) => f.templated).every(
+        (f) => f.maxOutputTokens === 0,
+      ),
+    ).toBe(true);
     // Largest file fits a slow model inside one route request.
     expect(FILE_SEQUENCE[2].maxChars).toBe(9_000);
     expect(FILE_SEQUENCE[3].maxChars).toBe(6_000);
@@ -75,15 +87,18 @@ describe("file sequence", () => {
   });
 
   it("resume keeps completed files and restarts at the failed file", () => {
-    let state = sequenceStartFile(initialSequenceState, "index.html");
-    state = sequenceAppendChunk(state, "<html>");
-    state = sequenceCompleteFile(state, { path: "index.html", content: "<html/>" });
-    state = sequenceStartFile(state, "src/main.tsx");
-    state = sequenceFailFile(state, "src/main.tsx", "timed out");
+    let state = sequenceStartFile(initialSequenceState, "src/App.tsx");
+    state = sequenceAppendChunk(state, "export default");
+    state = sequenceCompleteFile(state, {
+      path: "src/App.tsx",
+      content: "export default function App() { return null; }",
+    });
+    state = sequenceStartFile(state, "src/styles.css");
+    state = sequenceFailFile(state, "src/styles.css", "timed out");
     expect(state.completed).toHaveLength(1);
     expect(remainingFiles(state).map((f) => f.path)).toEqual([
+      "index.html",
       "src/main.tsx",
-      "src/App.tsx",
       "src/styles.css",
       "package.json",
     ]);
@@ -108,6 +123,42 @@ describe("file sequence", () => {
       "react-dom",
       "lucide-react",
     ]);
+  });
+
+  it("templated index.html carries plan title, root div and entry script", () => {
+    const html = templatedIndexHtml({
+      siteName: "Discover <Assam> & Co",
+      tagline: 'Tea "gardens" & wildlife',
+    });
+    expect(html).toContain("<title>Discover &lt;Assam&gt; &amp; Co</title>");
+    expect(html).toContain('content="Tea &quot;gardens&quot; &amp; wildlife"');
+    expect(html).toContain('<div id="root"></div>');
+    expect(html).toContain('<script type="module" src="/src/main.tsx"></script>');
+    expect(html.trim().endsWith("</html>")).toBe(true);
+    expect(truncationProblem("index.html", html)).toBeNull();
+  });
+
+  it("templated main.tsx is a complete entry point", () => {
+    const main = templatedMainTsx();
+    expect(main).toContain('import "./styles.css"');
+    expect(main).toContain("createRoot");
+    expect(main).toContain("</React.StrictMode>");
+    expect(truncationProblem("src/main.tsx", main)).toBeNull();
+  });
+
+  it("templatedFileContent covers templated files only", () => {
+    expect(templatedFileContent("index.html", plan)).toContain(
+      "<title>Discover Assam</title>",
+    );
+    expect(templatedFileContent("src/main.tsx", plan)).toContain("createRoot");
+    expect(
+      JSON.parse(templatedFileContent("package.json", plan) ?? "{}").name,
+    ).toBe("discover-assam");
+    expect(templatedFileContent("src/App.tsx", plan)).toBeNull();
+    expect(templatedFileContent("src/styles.css", plan)).toBeNull();
+    expect(templatedFileContent("index.html", null)).toContain(
+      "<title>My Website</title>",
+    );
   });
 
   it("summarizeFile extracts App class names for the CSS step", () => {
@@ -146,14 +197,16 @@ describe("single-file validation", () => {
     expect(validateSingleFile("src/App.tsx", "  ").ok).toBe(false);
     expect(validateSingleFile("package.json", "{}").ok).toBe(false);
     expect(validateSingleFile("src/App.tsx", "x".repeat(20_000)).ok).toBe(false);
-    expect(validateSingleFile("index.html", "<html></html>").ok).toBe(false);
-    expect(
-      validateSingleFile("src/main.tsx", 'import App from "./App";').ok,
-    ).toBe(false);
+    // Templated files are never accepted from the AI.
+    for (const path of ["index.html", "src/main.tsx"]) {
+      const result = validateSingleFile(path, "anything");
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.problem).toContain("not an AI-generated file");
+    }
     expect(validateSingleFile("src/App.tsx", "function App() {}").ok).toBe(false);
   });
 
-  it("rejects main.tsx truncated mid-JSX after <React.StrictMode>", () => {
+  it("truncation guard rejects main.tsx cut off after <React.StrictMode>", () => {
     const truncated = [
       "// Entry point for the generated Discover Assam website.",
       'import React from "react";',
@@ -164,44 +217,28 @@ describe("single-file validation", () => {
       'createRoot(document.getElementById("root")!).render(',
       "  <React.StrictMode>",
     ].join("\n");
-    const result = validateSingleFile("src/main.tsx", truncated);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.problem).toMatch(/truncated/);
-      expect(isSalvageablePartial(result.problem, truncated)).toBe(true);
-    }
-    // Completing it via continuation validates.
-    const completed = validateContinuedFile(
-      "src/main.tsx",
-      truncated,
-      "\n    <App />\n  </React.StrictMode>,\n);\n",
-    );
-    expect(completed.ok).toBe(true);
-    // Missing createRoot / render / unclosed StrictMode each fail.
+    const problem = truncationProblem("src/main.tsx", truncated);
+    expect(problem).toMatch(/truncated/);
+    expect(isSalvageablePartial(problem ?? "", truncated)).toBe(true);
+    // The templated replacement is always complete.
+    expect(truncationProblem("src/main.tsx", templatedMainTsx())).toBeNull();
+    // Missing createRoot / render each fail the guard.
+    expect(truncationProblem("src/main.tsx", 'import "./styles.css";')).not.toBeNull();
     expect(
-      validateSingleFile("src/main.tsx", 'import "./styles.css";').ok,
-    ).toBe(false);
-    expect(
-      validateSingleFile(
-        "src/main.tsx",
-        'import "./styles.css"; createRoot(el);',
-      ).ok,
-    ).toBe(false);
+      truncationProblem("src/main.tsx", 'import "./styles.css"; createRoot(el);'),
+    ).not.toBeNull();
   });
 
   it("rejects truncated index.html and styles.css, accepts complete ones", () => {
     expect(
-      validateSingleFile(
+      truncationProblem(
         "index.html",
         '<html><body><div id="root"></div><script type="module" src="/src/main.tsx"></script>',
-      ).ok,
-    ).toBe(false);
+      ),
+    ).not.toBeNull();
     expect(
-      validateSingleFile(
-        "index.html",
-        '<html><body><div id="root"></div></body></html>',
-      ).ok,
-    ).toBe(true);
+      truncationProblem("index.html", templatedIndexHtml(plan)),
+    ).toBeNull();
     expect(validateSingleFile("src/styles.css", "body { margin: 0;").ok).toBe(
       false,
     );
@@ -374,47 +411,46 @@ describe("mediator stored state", () => {
   it("restores completed + partial with resume point at partial", () => {
     const state = sequenceStateFromStored({
       completed: [
-        { path: "src/main.tsx", content: "m" },
-        { path: "index.html", content: "h" },
+        { path: "src/styles.css", content: "css" },
         { path: "README.md", content: "ignored" },
       ],
       partial: { path: "src/App.tsx", content: "partial code", problem: "truncated" },
     });
-    expect(state?.completed.map((f) => f.path)).toEqual(["index.html", "src/main.tsx"]);
+    expect(state?.completed.map((f) => f.path)).toEqual(["src/styles.css"]);
     expect(state?.failedPath).toBe("src/App.tsx");
     expect(state?.partial?.content).toBe("partial code");
     expect(state?.streamingText).toBe("partial code");
     expect(state && remainingFiles(state).map((f) => f.path)).toEqual([
-      "src/App.tsx", "src/styles.css", "package.json",
+      "index.html", "src/main.tsx", "src/App.tsx", "package.json",
     ]);
   });
 
-  it("completed-only resumes at next remaining file", () => {
+  it("completed-only resumes at next AI file, skipping templated", () => {
     const state = sequenceStateFromStored({
-      completed: [{ path: "index.html", content: "h" }],
+      completed: [{ path: "src/App.tsx", content: "app" }],
       partial: null,
     });
-    expect(state?.failedPath).toBe("src/main.tsx");
+    expect(state?.failedPath).toBe("src/styles.css");
     expect(state?.partial).toBeNull();
   });
 
   it("partial for an already-completed file is dropped", () => {
     const state = sequenceStateFromStored({
-      completed: [{ path: "index.html", content: "h" }],
-      partial: { path: "index.html", content: "x", problem: "truncated" },
+      completed: [{ path: "src/App.tsx", content: "app" }],
+      partial: { path: "src/App.tsx", content: "x", problem: "truncated" },
     });
     expect(state?.partial).toBeNull();
-    expect(state?.failedPath).toBe("src/main.tsx");
+    expect(state?.failedPath).toBe("src/styles.css");
   });
 
-  it("all AI files done still resumable for templated package.json", () => {
+  it("all AI files done still resumable for templated files", () => {
     const state = sequenceStateFromStored({
       completed: FILE_SEQUENCE.filter((f) => !f.templated).map((f) => ({
         path: f.path, content: "x",
       })),
       partial: null,
     });
-    expect(state?.failedPath).toBe("package.json");
+    expect(state?.failedPath).toBe("index.html");
   });
 });
 

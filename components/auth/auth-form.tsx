@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
+import { useMounted } from "@/components/auth/use-mounted";
 import {
   forgotPasswordAction,
   loginAction,
@@ -61,6 +62,13 @@ export function AuthForm({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  // Hydration guard: before React mounts, a native form submission
+  // would default to GET and leak email/password into the URL
+  // (browser history + server logs). Submit stays disabled until
+  // mounted, and the form itself is method="post" so even a
+  // pre-hydration Enter-key submission can never put credentials
+  // in the query string.
+  const mounted = useMounted();
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -168,7 +176,7 @@ export function AuthForm({
           </div>
         )}
 
-        <form onSubmit={onSubmit} className="space-y-4" noValidate={false}>
+        <form method="post" onSubmit={onSubmit} className="space-y-4" noValidate={false}>
           {mode === "register" && (
             <div className="space-y-2">
               <Label htmlFor="fullName">Your name</Label>
@@ -236,7 +244,7 @@ export function AuthForm({
               />
             </div>
           )}
-          <Button type="submit" size="lg" className="w-full" disabled={pending || !configured}>
+          <Button type="submit" size="lg" className="w-full" disabled={!mounted || pending || !configured}>
             {pending ? "Working…" : c.submit}
           </Button>
         </form>

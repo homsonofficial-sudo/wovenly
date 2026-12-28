@@ -10,7 +10,9 @@ import type { ModelChoiceId } from "./models";
  * each comfortably under the limit. The client orchestrates the
  * sequence and keeps completed files, so a mid-sequence failure
  * resumes from the failed file instead of starting over.
- * package.json is templated, never AI-generated.
+ * index.html, src/main.tsx and package.json are deterministic, so
+ * they are templated locally and never AI-generated — only
+ * src/App.tsx and src/styles.css cost an AI request.
  */
 
 export interface SequenceFile {
@@ -28,16 +30,16 @@ export const FILE_SEQUENCE: readonly SequenceFile[] = [
   {
     path: "index.html",
     maxChars: 1_200,
-    maxOutputTokens: 600,
-    instruction:
-      'HTML shell only: <!doctype html>, <title> = site name, meta viewport + description, <div id="root"></div>, <script type="module" src="/src/main.tsx"></script>. No inline styles or scripts.',
+    maxOutputTokens: 0,
+    templated: true,
+    instruction: "Templated by Wovenly (title from the plan site name).",
   },
   {
     path: "src/main.tsx",
     maxChars: 600,
-    maxOutputTokens: 300,
-    instruction:
-      'Entry point: import "./styles.css", render <App /> from "./App" into #root with ReactDOM.createRoot, wrapped in React.StrictMode. Nothing else.',
+    maxOutputTokens: 0,
+    templated: true,
+    instruction: "Templated by Wovenly (React root entry point).",
   },
   {
     path: "src/App.tsx",
@@ -71,6 +73,54 @@ export function usesFileByFile(choice: ModelChoiceId): boolean {
   return choice === "nemotron-super";
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/** Deterministic HTML shell; title/description come from the plan. */
+export function templatedIndexHtml(plan: {
+  siteName: string;
+  tagline?: string;
+}): string {
+  const title = escapeHtml(plan.siteName.trim() || "My Website");
+  const description = escapeHtml(
+    (plan.tagline ?? "").trim() || plan.siteName.trim() || "My Website",
+  );
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="${description}" />
+    <title>${title}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`;
+}
+
+/** Deterministic React entry point — never worth an AI request. */
+export function templatedMainTsx(): string {
+  return `import React from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "./styles.css";
+
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
+`;
+}
+
 export function templatedPackageJson(siteName: string): string {
   const name =
     siteName
@@ -96,6 +146,27 @@ export function templatedPackageJson(siteName: string): string {
       2,
     ) + "\n"
   );
+}
+
+/**
+ * Content for a templated sequence file, or null when the file is
+ * AI-generated. The client completes templated files instantly —
+ * no AI request, no truncation risk.
+ */
+export function templatedFileContent(
+  path: string,
+  plan: { siteName: string; tagline?: string } | null,
+): string | null {
+  switch (path) {
+    case "index.html":
+      return templatedIndexHtml(plan ?? { siteName: "My Website" });
+    case "src/main.tsx":
+      return templatedMainTsx();
+    case "package.json":
+      return templatedPackageJson(plan?.siteName ?? "wovenly-site");
+    default:
+      return null;
+  }
 }
 
 /* ---------------- client sequence state (pure) ---------------- */
@@ -369,7 +440,7 @@ export function singleFileUserPrompt(input: {
  * stored (completed files + at most one truncated partial).
  * Returns null when there is nothing to resume: no stored rows,
  * or every AI file already completed and no partial (the client
- * only still owes the templated package.json + generate-complete,
+ * only still owes the templated files + generate-complete,
  * which IS resumable, so that case returns state too).
  */
 export function sequenceStateFromStored(input: {
@@ -394,7 +465,10 @@ export function sequenceStateFromStored(input: {
     partial,
     streamingText: partial?.content ?? "",
   };
-  const next = remainingFiles(state)[0];
+  const remaining = remainingFiles(state);
+  // Templated files complete instantly on resume, so the resume
+  // point is the next AI file when one remains.
+  const next = remaining.find((f) => !f.templated) ?? remaining[0];
   return {
     ...state,
     failedPath: partial?.path ?? next?.path ?? null,

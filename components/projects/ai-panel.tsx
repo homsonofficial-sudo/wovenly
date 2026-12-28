@@ -33,7 +33,7 @@ import {
   sequenceStartFile,
   sequenceStateFromStored,
   summarizeFile,
-  templatedPackageJson,
+  templatedFileContent,
   usesFileByFile,
   type SequenceState,
 } from "@/lib/ai/file-sequence";
@@ -301,7 +301,7 @@ export function AiPanel({
         if (spec.templated) {
           state = sequenceCompleteFile(state, {
             path: spec.path,
-            content: templatedPackageJson(plan?.siteName ?? "wovenly-site"),
+            content: templatedFileContent(spec.path, plan) ?? "",
           });
           setSequence(state);
           continue;

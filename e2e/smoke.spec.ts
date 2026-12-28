@@ -30,6 +30,23 @@ test("login page renders sign-in form", async ({ page }) => {
   await expect(page.getByLabel(/password/i)).toBeVisible();
 });
 
+test("auth forms use POST so credentials never land in the URL", async ({
+  page,
+}) => {
+  // Regression: pre-hydration native submission defaulted to GET,
+  // leaking email/password into the query string.
+  for (const path of [
+    "/login",
+    "/register",
+    "/forgot-password",
+    "/reset-password",
+  ]) {
+    await page.goto(path);
+    const form = page.locator("form:has(input[name='password']), form:has(input[name='email'])").first();
+    await expect(form).toHaveAttribute("method", /post/i);
+  }
+});
+
 test("dashboard redirects signed-out visitors to login", async ({ page }) => {
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard/);

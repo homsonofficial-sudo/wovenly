@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { createClientOrNull } from "@/lib/supabase/client";
 import { safeRedirectPath } from "@/lib/validations/auth";
+import { useMounted } from "@/components/auth/use-mounted";
 
 /**
  * Google OAuth via Supabase Auth. Provider must be enabled in Supabase
@@ -18,6 +19,7 @@ export function OAuthButtons({
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useMounted();
 
   async function signIn() {
     const supabase = createClientOrNull();
@@ -59,7 +61,7 @@ export function OAuthButtons({
         type="button"
         variant="secondary"
         className="w-full"
-        disabled={pending || !configured}
+        disabled={!mounted || pending || !configured}
         onClick={signIn}
       >
         <GoogleIcon />
