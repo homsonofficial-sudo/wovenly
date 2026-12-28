@@ -54,7 +54,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
     id: "nemotron-super",
     label: "NVIDIA Nemotron 3.5 Super (free)",
     description:
-      "Large free model via OpenRouter — strong, but slower than Gemini.",
+      "Large free model via NVIDIA NIM — strong, but slower than Gemini.",
   },
 ] as const;
 
@@ -89,13 +89,13 @@ export function modelLabel(id: ModelChoiceId): string {
 
 /**
  * Whether a concrete model needs the compact generation profile.
- * Nemotron Super streams at roughly 54 tok/s on the free OpenRouter
+ * Nemotron Super streams at roughly 54 tok/s on the free NVIDIA
  * endpoint, so a full-size (32k-char) generation cannot finish
  * inside the route deadline; it gets a smaller prompt budget
- * (fewer files, ~16k chars, concise CSS, no README). Gemini models
+ * (fewer files, ~10k chars, concise CSS, no README). Gemini models
  * are fast enough for the full profile. Applied per chain step, so
  * it covers both a strict Nemotron choice and Auto reaching the
- * OpenRouter step.
+ * NVIDIA step.
  */
 export function usesCompactProfile(id: ConcreteModelId): boolean {
   return id === "nemotron-super";
@@ -115,7 +115,7 @@ export function orderedModelIds(
 
 /**
  * Whether the API key for a choice is present in env: Gemini models
- * need GEMINI_API_KEY, Nemotron Super needs OPENROUTER_API_KEY, and
+ * need GEMINI_API_KEY, Nemotron Super needs NVIDIA_API_KEY, and
  * Auto works with either. Server-side only in practice (env never
  * reaches the browser), but pure for tests.
  */
@@ -124,9 +124,9 @@ export function isModelConfigured(
   env: Record<string, string | undefined>,
 ): boolean {
   const gemini = Boolean(env.GEMINI_API_KEY?.trim());
-  const openRouter = Boolean(env.OPENROUTER_API_KEY?.trim());
-  if (id === "auto") return gemini || openRouter;
-  if (id === "nemotron-super") return openRouter;
+  const nvidia = Boolean(env.NVIDIA_API_KEY?.trim());
+  if (id === "auto") return gemini || nvidia;
+  if (id === "nemotron-super") return nvidia;
   return gemini;
 }
 

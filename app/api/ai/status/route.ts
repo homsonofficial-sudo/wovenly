@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { MODEL_OPTIONS, isModelConfigured } from "@/lib/ai/models";
-import { openRouterModel } from "@/lib/ai/openrouter";
+import { nvidiaModel } from "@/lib/ai/nvidia";
 
 export const dynamic = "force-dynamic";
 
@@ -30,14 +30,14 @@ export async function GET() {
     auto: null,
     "gemini-flash": geminiModel,
     "gemini-flash-lite": geminiFallbackModel,
-    "nemotron-super": openRouterModel(env),
+    "nemotron-super": nvidiaModel(env),
   };
   return NextResponse.json({
     gemini: Boolean(env.GEMINI_API_KEY?.trim()),
     geminiModel,
     geminiFallbackModel,
-    openrouter: Boolean(env.OPENROUTER_API_KEY?.trim()),
-    openRouterModel: openRouterModel(env),
+    nvidia: Boolean(env.NVIDIA_API_KEY?.trim()),
+    nvidiaModel: nvidiaModel(env),
     models: MODEL_OPTIONS.map((option) => ({
       id: option.id,
       label: option.label,

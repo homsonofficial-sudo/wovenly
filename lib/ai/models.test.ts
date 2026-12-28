@@ -35,13 +35,13 @@ const validPlan = {
 
 const ALL_ENV = {
   GEMINI_API_KEY: "g-key",
-  OPENROUTER_API_KEY: "test-openrouter-key",
+  NVIDIA_API_KEY: "test-nvidia-key",
 };
 
 const MODEL_BY_CHOICE: Record<ConcreteModelId, string> = {
   "gemini-flash": "gemini-3.8-flash",
   "gemini-flash-lite": "gemini-3.5-flash-lite",
-  "nemotron-super": "nvidia/nemotron-3.5-super-vl:free",
+  "nemotron-super": "nvidia/nemotron-3.5-super-vl-120b-a12b",
 };
 
 describe("model catalog", () => {
@@ -90,7 +90,7 @@ describe("model catalog", () => {
       isModelConfigured("nemotron-super", { GEMINI_API_KEY: "x" }),
     ).toBe(false);
     expect(
-      isModelConfigured("auto", { OPENROUTER_API_KEY: "x" }),
+      isModelConfigured("auto", { NVIDIA_API_KEY: "x" }),
     ).toBe(true);
     expect(isModelConfigured("gemini-flash", { GEMINI_API_KEY: " " })).toBe(
       false,
@@ -136,7 +136,7 @@ function recordingClients(calls: string[], failModels: Set<string>) {
       };
     }),
   });
-  return { client: make(), openRouterClient: make() };
+  return { client: make(), nvidiaClient: make() };
 }
 
 describe("user-chosen model chain order", () => {
@@ -390,7 +390,7 @@ describe("user-chosen model chain order", () => {
         env: { GEMINI_API_KEY: "x" },
       }),
     ).rejects.toThrow(
-      /NVIDIA Nemotron 3\.5 Super \(free\) isn't configured.*OpenRouter API key is missing/,
+      /NVIDIA Nemotron 3\.5 Super \(free\) isn't configured.*NVIDIA API key is missing/,
     );
   });
 
@@ -425,7 +425,7 @@ describe("user-chosen model chain order", () => {
     );
   });
 
-  it("auto skips Nemotron when OpenRouter is not configured", async () => {
+  it("auto skips Nemotron when NVIDIA is not configured", async () => {
     const calls: string[] = [];
     const clients = recordingClients(
       calls,

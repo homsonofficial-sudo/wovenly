@@ -10,10 +10,10 @@ import {
   type ModelChoiceId,
 } from "./models";
 import {
-  createOpenRouterClient,
-  isOpenRouterConfigured,
-  openRouterModel,
-} from "./openrouter";
+  createNvidiaClient,
+  isNvidiaConfigured,
+  nvidiaModel,
+} from "./nvidia";
 
 /**
  * Server-only Gemini service layer.
@@ -23,9 +23,9 @@ import {
  * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
  * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron 3.5
- * Super VL free via OpenRouter (OPENROUTER_MODEL, default
- * nvidia/nemotron-3.5-super-vl:free; short Auto slot, only when
- * OPENROUTER_API_KEY is configured).
+ * Super VL free via NVIDIA NIM (NVIDIA_MODEL, default
+ * nvidia/nemotron-3.5-super-vl-120b-a12b; short Auto slot, only when
+ * NVIDIA_API_KEY is configured).
  * Auto: quota/overload/timeout advances the chain; invalid output
  * gets one repair retry per model. A specific user choice is
  * strict: only that model, never another model. Its first attempt
@@ -94,7 +94,7 @@ export function geminiModels(env: Record<string, string | undefined> = process.e
 export function isAiConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim()) || isOpenRouterConfigured(env);
+  return Boolean(env.GEMINI_API_KEY?.trim()) || isNvidiaConfigured(env);
 }
 
 /**
@@ -217,7 +217,7 @@ export function isTimeoutError(error: unknown): boolean {
 export function sanitizeForLog(text: string): string {
   return text
     .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
-    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/nvapi-[0-9A-Za-z_-]+/g, "[key]")
     .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
     .replace(/key=[^&\s]+/gi, "key=[key]");
 }
@@ -272,11 +272,11 @@ function extractJson(text: string): unknown {
 // Timeout budgets by format: routes cap at maxDuration=60s on Vercel,
 // so the timeout path through the whole chain must fit inside it.
 // Planning (json, small output): 12s primary + 26s fallback + 12s
-// Nemotron (OpenRouter), deadline 55s. Primary gets a short leash:
+// Nemotron (NVIDIA NIM), deadline 55s. Primary gets a short leash:
 // an overloaded free-tier model queues for a long time before
 // answering, so fail fast and fall back. Nemotron's Auto slot is
 // short — it is the slow model; a strict picker choice gets the
-// long attempt instead. When OpenRouter is not configured,
+// long attempt instead. When NVIDIA is not configured,
 // Flash-Lite inherits the unused budget (see runAiChain).
 // Generation (text, tens of thousands of chars of files): primary 8s
 // (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 29s +
@@ -286,7 +286,7 @@ function extractJson(text: string): unknown {
 export interface TimeoutProfile {
   primaryMs: number;
   fallbackMs: number;
-  openRouterMs: number;
+  nvidiaMs: number;
   deadlineMs: number;
 }
 
@@ -295,13 +295,13 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
     ? {
         primaryMs: 8_000,
         fallbackMs: 29_000,
-        openRouterMs: 15_000,
+        nvidiaMs: 15_000,
         deadlineMs: 57_000,
       }
     : {
         primaryMs: 12_000,
         fallbackMs: 26_000,
-        openRouterMs: 12_000,
+        nvidiaMs: 12_000,
         deadlineMs: 55_000,
       };
 }
@@ -404,7 +404,7 @@ export interface GenerateOptions {
    * Optional per-step prompt builder. Called with the chain step's
    * model and whether it uses the compact profile (slow free
    * models — see usesCompactProfile), so a strict Nemotron choice
-   * and Auto reaching the OpenRouter step both get the compact
+   * and Auto reaching the NVIDIA step both get the compact
    * prompt, while Gemini steps keep the full one. When omitted,
    * systemInstruction/prompt are used for every step.
    */
@@ -415,8 +415,8 @@ export interface GenerateOptions {
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
-  /** Injectable for tests; defaults to the real OpenRouter client. */
-  openRouterClient?: GeminiClient;
+  /** Injectable for tests; defaults to the real NVIDIA client. */
+  nvidiaClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
   /**
@@ -650,7 +650,7 @@ function finalStrictError(
  * - No key configured for the choice -> AiError not_configured (no
  *   network call).
  * - Auto chain: Gemini primary -> Gemini fallback -> Nemotron Super
- *   via OpenRouter (only when OPENROUTER_API_KEY is set). Any error
+ *   via NVIDIA NIM (only when NVIDIA_API_KEY is set). Any error
  *   advances to the next step;
  *   a Gemini 503 overload first retries the same step once after ~3s
  *   backoff (deadline permitting), then advances. Invalid output ->
@@ -680,8 +680,8 @@ async function runAiChain<T>(
   const timeouts = timeoutProfile(options.format);
 
   const modelChoice = options.modelChoice ?? DEFAULT_MODEL_CHOICE;
-  const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
-  const openRouterAvailable = Boolean(options.openRouterClient || openRouterKey);
+  const nvidiaKey = env.NVIDIA_API_KEY?.trim() ?? "";
+  const nvidiaAvailable = Boolean(options.nvidiaClient || nvidiaKey);
   const available: ChainStep[] = [];
   if (options.client || geminiKey) {
     const client = options.client ?? createGeminiClient(geminiKey);
@@ -694,21 +694,21 @@ async function runAiChain<T>(
     available.push({
       choiceId: "gemini-flash-lite",
       model: fallback,
-      // Without the OpenRouter step, Flash-Lite inherits its budget
+      // Without the NVIDIA step, Flash-Lite inherits its budget
       // (deadline minus primary slot minus persistence headroom).
-      timeoutMs: openRouterAvailable
+      timeoutMs: nvidiaAvailable
         ? timeouts.fallbackMs
         : timeouts.deadlineMs - timeouts.primaryMs - 5_000,
       client,
     });
   }
-  if (openRouterAvailable) {
+  if (nvidiaAvailable) {
     available.push({
       choiceId: "nemotron-super",
-      model: openRouterModel(env),
-      timeoutMs: timeouts.openRouterMs,
+      model: nvidiaModel(env),
+      timeoutMs: timeouts.nvidiaMs,
       client:
-        options.openRouterClient ?? createOpenRouterClient(openRouterKey),
+        options.nvidiaClient ?? createNvidiaClient(nvidiaKey),
     });
   }
   if (
@@ -717,7 +717,7 @@ async function runAiChain<T>(
   ) {
     const missing =
       modelChoice === "nemotron-super"
-        ? "the OpenRouter API key is missing"
+        ? "the NVIDIA API key is missing"
         : "the Gemini API key is missing";
     throw new AiError(
       "not_configured",
@@ -740,7 +740,7 @@ async function runAiChain<T>(
   if (steps.length === 0) {
     throw new AiError(
       "not_configured",
-      "AI generation isn't configured yet — no Gemini or OpenRouter API key is set on the server (see docs/03-gemini-setup.md).",
+      "AI generation isn't configured yet — no Gemini or NVIDIA API key is set on the server (see docs/03-gemini-setup.md).",
     );
   }
 
@@ -849,7 +849,7 @@ async function runAiChain<T>(
           systemInstruction: basePromptFor(step).systemInstruction,
           prompt,
           // Compact steps get a smaller output ceiling to match
-          // their ~16k-char budget (~4-5k tokens); full steps keep
+          // their ~10k-char budget (~2.5k tokens); full steps keep
           // the caller's budget.
           maxOutputTokens: usesCompactProfile(step.choiceId)
             ? Math.min(options.maxOutputTokens, 4_096)

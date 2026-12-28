@@ -33,7 +33,7 @@ const plan: WebsitePlan = {
 
 const ALL_ENV = {
   GEMINI_API_KEY: "g-key",
-  OPENROUTER_API_KEY: "test-openrouter-key",
+  NVIDIA_API_KEY: "test-nvidia-key",
 };
 
 describe("compact profile selection", () => {
@@ -204,7 +204,7 @@ const buildPrompt = ({ compact }: { compact: boolean }) => ({
 describe("compact threading through the chain", () => {
   it("strict Nemotron gets the compact prompt and capped output tokens", async () => {
     const calls: RecordedCall[] = [];
-    const openRouterClient = recordingClient(calls, () => "ok");
+    const nvidiaClient = recordingClient(calls, () => "ok");
     const result = await generateText({
       modelChoice: "nemotron-super",
       systemInstruction: generateSystemPrompt(),
@@ -213,7 +213,7 @@ describe("compact threading through the chain", () => {
       validate: (text) => ({ ok: true, data: text }),
       maxOutputTokens: 32768,
       env: ALL_ENV,
-      openRouterClient,
+      nvidiaClient,
     });
     expect(result.actualModelChoice).toBe("nemotron-super");
     expect(calls).toHaveLength(1);
@@ -241,13 +241,13 @@ describe("compact threading through the chain", () => {
     expect(calls[0].maxOutputTokens).toBe(32768);
   });
 
-  it("Auto: Gemini steps full, OpenRouter step compact", async () => {
+  it("Auto: Gemini steps full, NVIDIA step compact", async () => {
     const calls: RecordedCall[] = [];
     const fail = () => {
       throw Object.assign(new Error("429 quota"), { status: 429 });
     };
     const client = recordingClient(calls, fail);
-    const openRouterClient = recordingClient(calls, () => "ok");
+    const nvidiaClient = recordingClient(calls, () => "ok");
     const result = await generateText({
       modelChoice: "auto",
       systemInstruction: generateSystemPrompt(),
@@ -257,13 +257,13 @@ describe("compact threading through the chain", () => {
       maxOutputTokens: 32768,
       env: ALL_ENV,
       client,
-      openRouterClient,
+      nvidiaClient,
     });
     expect(result.actualModelChoice).toBe("nemotron-super");
     expect(calls.map((c) => c.model)).toEqual([
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite",
-      "nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
     ]);
     expect(calls[0].systemInstruction).toContain("Maximum 8 files");
     expect(calls[1].systemInstruction).toContain("Maximum 8 files");
@@ -275,7 +275,7 @@ describe("compact threading through the chain", () => {
   it("compact repair retry rebuilds from the compact base prompt", async () => {
     const calls: RecordedCall[] = [];
     let attempt = 0;
-    const openRouterClient = recordingClient(calls, () => {
+    const nvidiaClient = recordingClient(calls, () => {
       attempt++;
       return attempt === 1 ? "garbage" : "ok";
     });
@@ -291,7 +291,7 @@ describe("compact threading through the chain", () => {
       maxOutputTokens: 32768,
       env: ALL_ENV,
       overloadRetryDelayMs: 0,
-      openRouterClient,
+      nvidiaClient,
     });
     expect(result.data).toBe("ok");
     expect(calls).toHaveLength(2);

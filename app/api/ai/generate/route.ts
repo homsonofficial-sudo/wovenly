@@ -64,7 +64,7 @@ export async function POST(request: Request) {
         plan,
       }),
       // Compact profile for slow steps (strict Nemotron, or Auto
-      // reaching OpenRouter): 5 files / ~16k chars / no README.
+      // reaching NVIDIA): 5 files / ~10k chars / no README.
       buildPrompt: ({ compact }) => ({
         systemInstruction: generateSystemPrompt({ compact }),
         prompt: generateUserPrompt({

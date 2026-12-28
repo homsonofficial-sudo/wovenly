@@ -47,7 +47,7 @@ export const COMPACT_MAX_TOTAL_CHARS = 10_000;
 
 /**
  * Generation system prompt. The compact profile is for slow free
- * models (~54 tok/s): max 5 files, ~16,000 chars total, concise CSS
+ * models (~54 tok/s): max 5 files, ~10,000 chars total, concise CSS
  * and no README, so the whole response can stream inside the route
  * deadline. Validation caps are unchanged — compact output is a
  * subset of what the validator already accepts (README/styles/

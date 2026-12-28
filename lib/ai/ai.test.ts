@@ -400,11 +400,11 @@ describe("timeout profiles by format", () => {
     expect(p).toEqual({
       primaryMs: 12_000,
       fallbackMs: 26_000,
-      openRouterMs: 12_000,
+      nvidiaMs: 12_000,
       deadlineMs: 55_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs + p.openRouterMs,
+      p.primaryMs + p.fallbackMs + p.nvidiaMs,
     ).toBeLessThan(p.deadlineMs);
   });
   it("generation (text) is 8/29/15s with a 57s deadline", () => {
@@ -412,11 +412,11 @@ describe("timeout profiles by format", () => {
     expect(p).toEqual({
       primaryMs: 8_000,
       fallbackMs: 29_000,
-      openRouterMs: 15_000,
+      nvidiaMs: 15_000,
       deadlineMs: 57_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs + p.openRouterMs,
+      p.primaryMs + p.fallbackMs + p.nvidiaMs,
     ).toBeLessThan(p.deadlineMs);
     expect(p.deadlineMs).toBeLessThan(60_000);
   });

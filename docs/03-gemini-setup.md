@@ -57,53 +57,49 @@ returning errors, check the current free models in AI Studio and update
 `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` in Vercel — no code change
 needed.
 
-## 3a. OpenRouter — Nemotron 3.5 Super (free), optional
+## 3a. NVIDIA NIM — Nemotron 3.5 Super (free), optional
 
 The picker also offers **NVIDIA Nemotron 3.5 Super (free)**
-(`nvidia/nemotron-3.5-super-vl:free`) via
-[OpenRouter](https://openrouter.ai). It is the third step in Auto
-mode (short 12s plan / 15s generation slot, only when configured)
-and a strict picker choice gets one long attempt like the Gemini
-models. To enable it, create a free OpenRouter API key (no card)
+(`nvidia/nemotron-3.5-super-vl-120b-a12b`) direct from NVIDIA's
+official hosted NIM endpoint
+(`https://integrate.api.nvidia.com/v1/chat/completions`, streaming,
+per NVIDIA's official sample). It is the third step in Auto mode
+(short 12s plan / 15s generation slot, only when configured) and a
+strict picker choice gets one long attempt like the Gemini models.
+To enable it, create a free API key at
+[build.nvidia.com](https://build.nvidia.com) (NVIDIA Developer
+Program account; the key is account-level, not tied to one model)
 and add in Vercel (Production + Preview), then redeploy:
 
 | Name | Value |
 | --- | --- |
-| `OPENROUTER_API_KEY` | the key from OpenRouter |
-| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` (optional override) |
+| `NVIDIA_API_KEY` | the key from build.nvidia.com |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (optional override) |
 
-OpenRouter free models share a small daily request cap (50/day on
-`:free` models at last check) and can return empty responses when
-drained — Auto then reports the fallback honestly, and strict mode
-names the failure instead of switching. Without the key, the
-picker shows Nemotron as "not configured" and Auto runs
-Gemini-only.
+The free NIM endpoint is rate-limited and can be slow or return
+empty responses under load — Auto then reports the fallback
+honestly, and strict mode names the failure instead of switching.
+Without the key, the picker shows Nemotron as "not configured" and
+Auto runs Gemini-only.
 
-Nemotron streams slowly (~54 tok/s), so whenever it serves a
-generation or edit — strict choice, or Auto reaching the
-OpenRouter step — Wovenly uses a **compact profile**: generation
-is capped at 5 files / ~16,000 characters with concise CSS and no
-README (Gemini: 8 files / 32,000), and edits return at most 3
-changed files / ~12,000 characters. Plans are already small and
-use the same prompt for every model.
+Nemotron streams slowly, so whenever it serves a generation or
+edit — strict choice, or Auto reaching the NVIDIA step — Wovenly
+uses a **compact profile**: generation is capped at 5 files /
+~10,000 characters with concise CSS and no README (Gemini: 8 files
+/ 32,000), and edits return at most 3 changed files / ~12,000
+characters. Plans are already small and use the same prompt for
+every model.
 
 Even compact, a whole site can exceed the 60s route limit at
-54 tok/s, so a **strict Nemotron generation runs file by file**:
-`POST /api/ai/generate-file` streams one file at a time
-(index.html → src/main.tsx → src/App.tsx ~6k chars →
-src/styles.css ~4k; package.json is templated) to a live code
+Nemotron's streaming speed, so a **strict Nemotron generation runs
+file by file**: `POST /api/ai/generate-file` streams one file at a
+time (index.html → src/main.tsx → src/App.tsx ~3.5k chars →
+src/styles.css ~2.5k; package.json is templated) to a live code
 pane in the project panel, each request well under the limit.
-Completed files are kept in the browser, so a failure resumes
-from the failed file; `POST /api/ai/generate-complete` then
+Completed files are kept in the browser, so a failure resumes from
+the failed file; `POST /api/ai/generate-complete` then
 re-validates the whole set and persists files + version exactly
 like single-shot generation. Gemini/Auto keep single-shot.
-
-**Removed (2026-12-28):** the direct NVIDIA NIM integration
-(`integrate.api.nvidia.com`) and the earlier OpenRouter free
-models (Flint/GLM) — Nemotron via NIM never completed a request
-in live testing (timeouts/empty), and Flint/GLM returned empty
-responses once quota drained. `NVIDIA_API_KEY` / `NVIDIA_MODEL`
-are no longer read and can be deleted from Vercel.
 
 ## 4. Test it live
 
