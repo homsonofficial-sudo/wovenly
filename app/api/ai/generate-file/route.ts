@@ -21,6 +21,10 @@ import {
   requireAiContext,
 } from "@/lib/ai/service";
 import { parseStoredPlan } from "@/lib/validations/plan";
+import {
+  storeCompletedFile,
+  storePartialFile,
+} from "@/lib/ai/generation-store";
 
 export const maxDuration = 60;
 
@@ -52,8 +56,12 @@ const CONTINUATION_MIN_REMAINING_MS = 12_000;
  * the continuation, the partial is returned in the error event so
  * the client keeps it and Resume sends it back as
  * continuationPartial instead of regenerating the file.
- * Completed files live in client state until /generate-complete
- * validates and persists the whole set.
+ * Mediator store: each validated file is upserted into
+ * project_files immediately and recorded in generation_partials;
+ * truncated partials are stored there too (never in project_files).
+ * GET /api/ai/generation-state pulls this back so the client can
+ * resume after a refresh. /generate-complete validates the whole
+ * set, snapshots a version, and clears the mediator rows.
  */
 export async function POST(request: Request) {
   const startedAt = Date.now();
@@ -153,6 +161,7 @@ export async function POST(request: Request) {
           },
         });
         await recordUsage(ctx, "generate", usage, true);
+        await storeCompletedFile(ctx, data);
         send({
           type: "done",
           file: data,
@@ -216,6 +225,7 @@ export async function POST(request: Request) {
               },
             });
             await recordUsage(ctx, "generate", salvaged.usage, true);
+            await storeCompletedFile(ctx, salvaged.data);
             send({
               type: "done",
               file: salvaged.data,
@@ -244,6 +254,11 @@ export async function POST(request: Request) {
                   : null,
               false,
             );
+            await storePartialFile(ctx, {
+              path: spec.path,
+              content: partial,
+              problem: problem ?? "truncated",
+            });
             send({
               type: "error",
               error: `${specificFileError(spec.path, problem ?? "truncated")} — resume to continue from the partial file.`,
@@ -265,6 +280,11 @@ export async function POST(request: Request) {
           // Deadline did not allow an in-route continuation (or this
           // was already a resume): hand the partial back so Resume
           // continues it in a fresh request.
+          await storePartialFile(ctx, {
+            path: spec.path,
+            content: partial,
+            problem,
+          });
           send({
             type: "error",
             error: `${specificFileError(spec.path, problem)} — resume to continue from the partial file.`,

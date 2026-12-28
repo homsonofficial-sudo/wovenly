@@ -30,6 +30,7 @@ import {
   sequenceFailFile,
   sequenceResetStream,
   sequenceStartFile,
+  sequenceStateFromStored,
   summarizeFile,
   templatedPackageJson,
   usesFileByFile,
@@ -90,6 +91,41 @@ export function AiPanel({
   const [sequence, setSequence] = useState<SequenceState | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamPaneRef = useRef<HTMLPreElement | null>(null);
+
+  // Mediator resume: pull stored file-by-file progress on mount
+  // so a refresh/failure shows the checklist with completed files
+  // checked and a Resume button instead of losing the sequence.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(
+          `/api/ai/generation-state?projectId=${projectId}`,
+        );
+        const data = (await response.json().catch(() => null)) as
+          | {
+              ok: boolean;
+              completed?: Array<{ path: string; content: string }>;
+              partial?: SequenceState["partial"];
+            }
+          | null;
+        if (cancelled || !data?.ok) return;
+        const restored = sequenceStateFromStored({
+          completed: data.completed ?? [],
+          partial: data.partial ?? null,
+        });
+        if (restored) {
+          setSequence((current) => current ?? restored);
+          setError((current) => current ?? restored.error);
+        }
+      } catch {
+        // No stored state / offline: panel works as before.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   // Keep the live code pane pinned to the newest streamed lines.
   useEffect(() => {
@@ -225,6 +261,12 @@ export function AiPanel({
     setNotice(null);
     let state = resume ?? initialSequenceState;
     setSequence(state);
+    if (!resume) {
+      // Fresh run: drop any stale mediator progress first.
+      await fetch(`/api/ai/generation-state?projectId=${projectId}`, {
+        method: "DELETE",
+      }).catch(() => undefined);
+    }
     try {
       for (const spec of remainingFiles(state)) {
         if (spec.templated) {

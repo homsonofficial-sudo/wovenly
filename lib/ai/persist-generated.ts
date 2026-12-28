@@ -2,6 +2,7 @@ import { languageForPath, sanitizePackageJson, type GeneratedFile } from "./file
 import { recordConversation, recordUsage, type AiContext } from "./service";
 import type { AiUsage } from "./gemini";
 import { insertVersionSnapshot } from "@/lib/workspace/version-insert";
+import { clearGenerationPartials } from "./generation-store";
 
 /**
  * Persist a validated generated file set: claim the project (status
@@ -96,6 +97,7 @@ export async function persistGeneratedFiles(input: {
       notes.push("Files were saved, but the version snapshot could not be stored.");
     }
 
+    await clearGenerationPartials(ctx);
     await setProjectStatus(ctx, "ready");
     await recordUsage(ctx, "generate", input.usage, true);
     await recordConversation(

@@ -12,6 +12,7 @@ import {
   sequenceFailFile,
   sequenceResetStream,
   sequenceStartFile,
+  sequenceStateFromStored,
   singleFileSystemPrompt,
   singleFileUserPrompt,
   summarizeFile,
@@ -291,5 +292,57 @@ describe("continuation salvage", () => {
       expect(events[0].partial?.content).toBe("abc");
       expect(events[0].error).toContain("was truncated");
     }
+  });
+});
+
+describe("mediator stored state", () => {
+  it("null when nothing stored", () => {
+    expect(sequenceStateFromStored({ completed: [], partial: null })).toBeNull();
+  });
+
+  it("restores completed + partial with resume point at partial", () => {
+    const state = sequenceStateFromStored({
+      completed: [
+        { path: "src/main.tsx", content: "m" },
+        { path: "index.html", content: "h" },
+        { path: "README.md", content: "ignored" },
+      ],
+      partial: { path: "src/App.tsx", content: "partial code", problem: "truncated" },
+    });
+    expect(state?.completed.map((f) => f.path)).toEqual(["index.html", "src/main.tsx"]);
+    expect(state?.failedPath).toBe("src/App.tsx");
+    expect(state?.partial?.content).toBe("partial code");
+    expect(state?.streamingText).toBe("partial code");
+    expect(state && remainingFiles(state).map((f) => f.path)).toEqual([
+      "src/App.tsx", "src/styles.css", "package.json",
+    ]);
+  });
+
+  it("completed-only resumes at next remaining file", () => {
+    const state = sequenceStateFromStored({
+      completed: [{ path: "index.html", content: "h" }],
+      partial: null,
+    });
+    expect(state?.failedPath).toBe("src/main.tsx");
+    expect(state?.partial).toBeNull();
+  });
+
+  it("partial for an already-completed file is dropped", () => {
+    const state = sequenceStateFromStored({
+      completed: [{ path: "index.html", content: "h" }],
+      partial: { path: "index.html", content: "x", problem: "truncated" },
+    });
+    expect(state?.partial).toBeNull();
+    expect(state?.failedPath).toBe("src/main.tsx");
+  });
+
+  it("all AI files done still resumable for templated package.json", () => {
+    const state = sequenceStateFromStored({
+      completed: FILE_SEQUENCE.filter((f) => !f.templated).map((f) => ({
+        path: f.path, content: "x",
+      })),
+      partial: null,
+    });
+    expect(state?.failedPath).toBe("package.json");
   });
 });

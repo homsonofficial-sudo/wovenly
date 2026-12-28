@@ -60,6 +60,9 @@ export async function POST(request: Request) {
     files: validated.data.files,
     usage: null, // per-file usage already recorded by /generate-file
     siteName: plan.siteName,
+    // Mediator already set status=generating per completed file;
+    // that sequence is the claim, so don't CAS-claim again.
+    alreadyClaimed: true,
   });
   if (!persisted.ok) return aiErrorResponse(persisted.status, persisted.error);
 

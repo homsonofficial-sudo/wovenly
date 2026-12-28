@@ -79,7 +79,7 @@ export async function parseAiBody(
  */
 export async function requireAiContext(
   projectId: unknown,
-  options: { skipCooldown?: boolean } = {},
+  options: { skipCooldown?: boolean; skipHourlyLimit?: boolean } = {},
 ): Promise<{ ok: true; ctx: AiContext } | { ok: false; response: NextResponse }> {
   const parsedId = projectIdSchema.safeParse(projectId);
   if (!parsedId.success)
@@ -126,6 +126,9 @@ export async function requireAiContext(
     };
 
 
+  if (options.skipHourlyLimit) {
+    return { ok: true, ctx: { supabase, userId: user.id, project: project as AiProject } };
+  }
   const { count: recentCount } = await supabase
     .from("usage_records")
     .select("id", { count: "exact", head: true })

@@ -355,3 +355,45 @@ export function singleFileUserPrompt(input: {
     .filter(Boolean)
     .join("\n\n");
 }
+
+/* ---------------- mediator store state (pure) ---------------- */
+
+/**
+ * Rebuild client sequence state from what the Supabase mediator
+ * stored (completed files + at most one truncated partial).
+ * Returns null when there is nothing to resume: no stored rows,
+ * or every AI file already completed and no partial (the client
+ * only still owes the templated package.json + generate-complete,
+ * which IS resumable, so that case returns state too).
+ */
+export function sequenceStateFromStored(input: {
+  completed: CompletedFile[];
+  partial: PartialFile | null;
+}): SequenceState | null {
+  const aiPaths = new Set(
+    FILE_SEQUENCE.filter((f) => !f.templated).map((f) => f.path),
+  );
+  const completed = FILE_SEQUENCE.filter((f) => !f.templated)
+    .map((f) => input.completed.find((c) => c.path === f.path))
+    .filter((f): f is CompletedFile => Boolean(f && aiPaths.has(f.path)));
+  const partial =
+    input.partial && aiPaths.has(input.partial.path) &&
+    !completed.some((f) => f.path === input.partial?.path)
+      ? input.partial
+      : null;
+  if (completed.length === 0 && !partial) return null;
+  const state: SequenceState = {
+    ...initialSequenceState,
+    completed,
+    partial,
+    streamingText: partial?.content ?? "",
+  };
+  const next = remainingFiles(state)[0];
+  return {
+    ...state,
+    failedPath: partial?.path ?? next?.path ?? null,
+    error: partial
+      ? `${partial.path} was cut off — resume to continue from the stored partial.`
+      : "Generation was interrupted — completed files were kept. Resume to continue.",
+  };
+}
