@@ -56,3 +56,19 @@ body {
 html {
   scroll-behavior: smooth;
 }
+
+/* Sandpack workspace: provider wrapper must fill the viewport height,
+   otherwise panes collapse to content height. */
+.sp-wrapper {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sp-preview-container {
+  flex: 1;
+  min-height: 0;
+}
+.sp-preview-container iframe {
+  height: 100%;
+}
