@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { MODEL_OPTIONS, isModelConfigured } from "@/lib/ai/models";
+import { openRouterModel } from "@/lib/ai/openrouter";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Reports which Gemini models are configured (booleans + model names
+ * Reports which AI models are configured (booleans + model names
  * only, never keys) so setup can be verified without burning quota,
  * and the model picker can disable unconfigured options.
  */
@@ -29,11 +30,14 @@ export async function GET() {
     auto: null,
     "gemini-flash": geminiModel,
     "gemini-flash-lite": geminiFallbackModel,
+    "nemotron-super": openRouterModel(env),
   };
   return NextResponse.json({
     gemini: Boolean(env.GEMINI_API_KEY?.trim()),
     geminiModel,
     geminiFallbackModel,
+    openrouter: Boolean(env.OPENROUTER_API_KEY?.trim()),
+    openRouterModel: openRouterModel(env),
     models: MODEL_OPTIONS.map((option) => ({
       id: option.id,
       label: option.label,

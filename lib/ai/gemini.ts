@@ -8,6 +8,11 @@ import {
   type ConcreteModelId,
   type ModelChoiceId,
 } from "./models";
+import {
+  createOpenRouterClient,
+  isOpenRouterConfigured,
+  openRouterModel,
+} from "./openrouter";
 
 /**
  * Server-only Gemini service layer.
@@ -16,7 +21,10 @@ import {
  * browser, logged, or included in error messages. Free-tier fallback
  * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
- * gemini-3.5-flash-lite, ~500 req/day).
+ * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron 3.5
+ * Super VL free via OpenRouter (OPENROUTER_MODEL, default
+ * nvidia/nemotron-3.5-super-vl:free; short Auto slot, only when
+ * OPENROUTER_API_KEY is configured).
  * Auto: quota/overload/timeout advances the chain; invalid output
  * gets one repair retry per model. A specific user choice is
  * strict: only that model, never another model. Its first attempt
@@ -81,7 +89,7 @@ export function geminiModels(env: Record<string, string | undefined> = process.e
 export function isAiConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim());
+  return Boolean(env.GEMINI_API_KEY?.trim()) || isOpenRouterConfigured(env);
 }
 
 /**
@@ -184,6 +192,7 @@ export function isTimeoutError(error: unknown): boolean {
 export function sanitizeForLog(text: string): string {
   return text
     .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
     .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
     .replace(/key=[^&\s]+/gi, "key=[key]");
 }
@@ -237,17 +246,22 @@ function extractJson(text: string): unknown {
 
 // Timeout budgets by format: routes cap at maxDuration=60s on Vercel,
 // so the timeout path through the whole chain must fit inside it.
-// Planning (json, small output): 12s primary + 38s fallback,
-// deadline 55s. Primary gets a short leash: an overloaded free-tier
-// model queues for a long time before answering, so fail fast and
-// fall back to Flash-Lite with most of the budget.
+// Planning (json, small output): 12s primary + 26s fallback + 12s
+// Nemotron (OpenRouter), deadline 55s. Primary gets a short leash:
+// an overloaded free-tier model queues for a long time before
+// answering, so fail fast and fall back. Nemotron's Auto slot is
+// short — it is the slow model; a strict picker choice gets the
+// long attempt instead. When OpenRouter is not configured,
+// Flash-Lite inherits the unused budget (see runAiChain).
 // Generation (text, tens of thousands of chars of files): primary 8s
-// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 44s,
-// deadline 57s inside the 60s route limit. The deadline truncates
-// retries, so overload/repair retries can never push past it.
+// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 29s +
+// Nemotron 15s, deadline 57s inside the 60s route limit. The
+// deadline truncates retries, so overload/repair retries can never
+// push past it.
 export interface TimeoutProfile {
   primaryMs: number;
   fallbackMs: number;
+  openRouterMs: number;
   deadlineMs: number;
 }
 
@@ -255,22 +269,24 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
   return format === "text"
     ? {
         primaryMs: 8_000,
-        fallbackMs: 44_000,
+        fallbackMs: 29_000,
+        openRouterMs: 15_000,
         deadlineMs: 57_000,
       }
     : {
         primaryMs: 12_000,
-        fallbackMs: 38_000,
+        fallbackMs: 26_000,
+        openRouterMs: 12_000,
         deadlineMs: 55_000,
       };
 }
 
 /**
- * Hard cap on model calls per request (2 chain steps + repair
+ * Hard cap on model calls per request (3 chain steps + repair
  * retries + Gemini overload retries). The chain deadline is the
  * real budget guard; this only stops pathological fast-error loops.
  */
-const MAX_CALLS = 6;
+const MAX_CALLS = 8;
 /** Strict user choice: same model only, at most this many attempts. */
 const STRICT_MAX_ATTEMPTS = 3;
 const STRICT_RETRY_BACKOFF_MS = 2_000;
@@ -362,6 +378,8 @@ export interface GenerateOptions {
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
+  /** Injectable for tests; defaults to the real OpenRouter client. */
+  openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
   /**
@@ -506,7 +524,7 @@ function isRetryableFailure(failure: StepFailure): boolean {
 
 /**
  * Final failure after the chain is exhausted. Quota-only failures keep
- * the quota copy; anything else says plainly that both free models
+ * the quota copy; anything else says plainly that the free models
  * are busy/at their limit. When more than one model was tried, the
  * message (and server log) carries a per-step failure summary so it
  * is visible why each model failed, not just the last one.
@@ -542,7 +560,7 @@ function finalChainError(
     const mapped = mapGeminiError(lastError, model);
     return new AiError(
       mapped.kind,
-      `Both free AI models are busy or at their limit right now. Please try again in a few minutes. (${summary})`,
+      `The free AI models are busy or at their limit right now. Please try again in a few minutes. (${summary})`,
       model,
     );
   }
@@ -588,8 +606,11 @@ function finalStrictError(
 
 /**
  * Shared model chain for JSON (planning) and text (generation).
- * - No Gemini key configured -> AiError not_configured (no network call).
- * - Auto chain: Gemini primary -> Gemini fallback. Any error advances to the next step;
+ * - No key configured for the choice -> AiError not_configured (no
+ *   network call).
+ * - Auto chain: Gemini primary -> Gemini fallback -> Nemotron Super
+ *   via OpenRouter (only when OPENROUTER_API_KEY is set). Any error
+ *   advances to the next step;
  *   a Gemini 503 overload first retries the same step once after ~3s
  *   backoff (deadline permitting), then advances. Invalid output ->
  *   one repair retry on the same model, then advance with the
@@ -618,6 +639,8 @@ async function runAiChain<T>(
   const timeouts = timeoutProfile(options.format);
 
   const modelChoice = options.modelChoice ?? DEFAULT_MODEL_CHOICE;
+  const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
+  const openRouterAvailable = Boolean(options.openRouterClient || openRouterKey);
   const available: ChainStep[] = [];
   if (options.client || geminiKey) {
     const client = options.client ?? createGeminiClient(geminiKey);
@@ -630,21 +653,38 @@ async function runAiChain<T>(
     available.push({
       choiceId: "gemini-flash-lite",
       model: fallback,
-      timeoutMs: timeouts.fallbackMs,
+      // Without the OpenRouter step, Flash-Lite inherits its budget
+      // (deadline minus primary slot minus persistence headroom).
+      timeoutMs: openRouterAvailable
+        ? timeouts.fallbackMs
+        : timeouts.deadlineMs - timeouts.primaryMs - 5_000,
       client,
+    });
+  }
+  if (openRouterAvailable) {
+    available.push({
+      choiceId: "nemotron-super",
+      model: openRouterModel(env),
+      timeoutMs: timeouts.openRouterMs,
+      client:
+        options.openRouterClient ?? createOpenRouterClient(openRouterKey),
     });
   }
   if (
     modelChoice !== "auto" &&
     !available.some((step) => step.choiceId === modelChoice)
   ) {
+    const missing =
+      modelChoice === "nemotron-super"
+        ? "the OpenRouter API key is missing"
+        : "the Gemini API key is missing";
     throw new AiError(
       "not_configured",
-      `${modelLabel(modelChoice)} isn't configured on the server yet — the Gemini API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.`,
+      `${modelLabel(modelChoice)} isn't configured on the server yet — ${missing} (see docs/03-gemini-setup.md). Pick Auto or another model.`,
     );
   }
   const strict = modelChoice !== "auto";
-  // Auto: both models in default order. Strict: only the chosen
+  // Auto: configured models in default order. Strict: only the chosen
   // model (orderedModelIds returns just it). Dedupe identical model
   // steps (env can point both Gemini slots at the same model).
   const steps: ChainStep[] = [];
@@ -659,7 +699,7 @@ async function runAiChain<T>(
   if (steps.length === 0) {
     throw new AiError(
       "not_configured",
-      "AI generation isn't configured yet — no Gemini API key is set on the server (see docs/03-gemini-setup.md).",
+      "AI generation isn't configured yet — no Gemini or OpenRouter API key is set on the server (see docs/03-gemini-setup.md).",
     );
   }
 

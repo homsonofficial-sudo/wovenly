@@ -57,16 +57,34 @@ returning errors, check the current free models in AI Studio and update
 `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` in Vercel — no code change
 needed.
 
-## 3a. Removed providers (2026-12-28)
+## 3a. OpenRouter — Nemotron 3.5 Super (free), optional
 
-NVIDIA Nemotron and OpenRouter free models (Flint/GLM) were removed:
-in live testing Nemotron never completed a request (timeouts/empty
-responses) and OpenRouter free models returned empty responses once
-their quota drained. Only Gemini 3.8 Flash and Gemini 3.5 Flash-Lite
-reliably respond, so the picker now offers Auto / Flash / Flash-Lite
-only. **Migration:** `NVIDIA_API_KEY`, `NVIDIA_MODEL`,
-`OPENROUTER_API_KEY` and `OPENROUTER_MODEL` are no longer read and
-can be deleted from Vercel environment variables.
+The picker also offers **NVIDIA Nemotron 3.5 Super (free)**
+(`nvidia/nemotron-3.5-super-vl:free`) via
+[OpenRouter](https://openrouter.ai). It is the third step in Auto
+mode (short 12s plan / 15s generation slot, only when configured)
+and a strict picker choice gets one long attempt like the Gemini
+models. To enable it, create a free OpenRouter API key (no card)
+and add in Vercel (Production + Preview), then redeploy:
+
+| Name | Value |
+| --- | --- |
+| `OPENROUTER_API_KEY` | the key from OpenRouter |
+| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` (optional override) |
+
+OpenRouter free models share a small daily request cap (50/day on
+`:free` models at last check) and can return empty responses when
+drained — Auto then reports the fallback honestly, and strict mode
+names the failure instead of switching. Without the key, the
+picker shows Nemotron as "not configured" and Auto runs
+Gemini-only.
+
+**Removed (2026-12-28):** the direct NVIDIA NIM integration
+(`integrate.api.nvidia.com`) and the earlier OpenRouter free
+models (Flint/GLM) — Nemotron via NIM never completed a request
+in live testing (timeouts/empty), and Flint/GLM returned empty
+responses once quota drained. `NVIDIA_API_KEY` / `NVIDIA_MODEL`
+are no longer read and can be deleted from Vercel.
 
 ## 4. Test it live
 

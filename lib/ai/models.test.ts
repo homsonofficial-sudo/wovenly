@@ -35,11 +35,13 @@ const validPlan = {
 
 const ALL_ENV = {
   GEMINI_API_KEY: "g-key",
+  OPENROUTER_API_KEY: "test-openrouter-key",
 };
 
 const MODEL_BY_CHOICE: Record<ConcreteModelId, string> = {
   "gemini-flash": "gemini-3.8-flash",
   "gemini-flash-lite": "gemini-3.5-flash-lite",
+  "nemotron-super": "nvidia/nemotron-3.5-super-vl:free",
 };
 
 describe("model catalog", () => {
@@ -70,6 +72,7 @@ describe("model catalog", () => {
     expect(orderedModelIds("auto")).toEqual([
       "gemini-flash",
       "gemini-flash-lite",
+      "nemotron-super",
     ]);
     expect(orderedModelIds()).toEqual(orderedModelIds("auto"));
     for (const id of MODEL_CHOICE_IDS) {
@@ -82,6 +85,13 @@ describe("model catalog", () => {
     expect(isModelConfigured("auto", ALL_ENV)).toBe(true);
     expect(isModelConfigured("gemini-flash", ALL_ENV)).toBe(true);
     expect(isModelConfigured("gemini-flash-lite", {})).toBe(false);
+    expect(isModelConfigured("nemotron-super", ALL_ENV)).toBe(true);
+    expect(
+      isModelConfigured("nemotron-super", { GEMINI_API_KEY: "x" }),
+    ).toBe(false);
+    expect(
+      isModelConfigured("auto", { OPENROUTER_API_KEY: "x" }),
+    ).toBe(true);
     expect(isModelConfigured("gemini-flash", { GEMINI_API_KEY: " " })).toBe(
       false,
     );
@@ -126,7 +136,7 @@ function recordingClients(calls: string[], failModels: Set<string>) {
       };
     }),
   });
-  return { client: make() };
+  return { client: make(), openRouterClient: make() };
 }
 
 describe("user-chosen model chain order", () => {
@@ -370,5 +380,71 @@ describe("user-chosen model chain order", () => {
         env: {},
       }),
     ).rejects.toThrow(/Gemini 3\.8 Flash isn't configured/);
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        modelChoice: "nemotron-super",
+        env: { GEMINI_API_KEY: "x" },
+      }),
+    ).rejects.toThrow(
+      /NVIDIA Nemotron 3\.5 Super \(free\) isn't configured.*OpenRouter API key is missing/,
+    );
+  });
+
+  it("auto reaches Nemotron Super when both Gemini models fail", async () => {
+    const calls: string[] = [];
+    const clients = recordingClients(
+      calls,
+      new Set([
+        MODEL_BY_CHOICE["gemini-flash"],
+        MODEL_BY_CHOICE["gemini-flash-lite"],
+      ]),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      modelChoice: "auto",
+      env: ALL_ENV,
+      overloadRetryDelayMs: 0,
+      ...clients,
+    });
+    expect(calls).toEqual([
+      MODEL_BY_CHOICE["gemini-flash"],
+      MODEL_BY_CHOICE["gemini-flash-lite"],
+      MODEL_BY_CHOICE["nemotron-super"],
+    ]);
+    expect(result.usedFallback).toBe(true);
+    expect(result.actualModelChoice).toBe("nemotron-super");
+    expect(result.fallbackNotice).toContain(
+      "NVIDIA Nemotron 3.5 Super (free)",
+    );
+  });
+
+  it("auto skips Nemotron when OpenRouter is not configured", async () => {
+    const calls: string[] = [];
+    const clients = recordingClients(
+      calls,
+      new Set([MODEL_BY_CHOICE["gemini-flash"]]),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      modelChoice: "auto",
+      env: { GEMINI_API_KEY: "x" },
+      overloadRetryDelayMs: 0,
+      client: clients.client,
+    });
+    expect(calls).toEqual([
+      MODEL_BY_CHOICE["gemini-flash"],
+      MODEL_BY_CHOICE["gemini-flash-lite"],
+    ]);
+    expect(result.actualModelChoice).toBe("gemini-flash-lite");
   });
 });

@@ -63,12 +63,14 @@ It did find several hardening gaps, all fixed in this milestone
 
 ### Secrets
 
-- `GEMINI_API_KEY` is read only in `lib/ai/gemini.ts` (server
-  module), never `NEXT_PUBLIC_`, never sent to the browser.
-  `sanitizeForLog` strips key-shaped strings (`AIza…`, `Bearer …`,
-  `key=…`) from anything logged or surfaced; chain diagnostics show
-  model/failure kind, never credentials. (NVIDIA/OpenRouter clients
-  were removed 2026-12-28 — see docs/03-gemini-setup.md §3a.)
+- `GEMINI_API_KEY` is read only in `lib/ai/gemini.ts` and
+  `OPENROUTER_API_KEY` only in the AI chain/`lib/ai/openrouter.ts`
+  (server modules), never `NEXT_PUBLIC_`, never sent to the browser.
+  `sanitizeForLog` strips key-shaped strings (`AIza…`, `sk-or-…`,
+  `Bearer …`, `key=…`) from anything logged or surfaced; chain
+  diagnostics show model/failure kind, never credentials. (Direct
+  NVIDIA NIM was removed 2026-12-28; Nemotron now runs via
+  OpenRouter — see docs/03-gemini-setup.md §3a.)
 - `lib/supabase/env.ts` keeps the direct
   `process.env.NEXT_PUBLIC_…` references Next.js needs for browser
   inlining (the M1 Google-sign-in bug). Only public values live there:

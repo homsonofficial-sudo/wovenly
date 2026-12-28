@@ -19,6 +19,7 @@ export const MODEL_CHOICE_IDS = [
   "auto",
   "gemini-flash",
   "gemini-flash-lite",
+  "nemotron-super",
 ] as const;
 
 export type ModelChoiceId = (typeof MODEL_CHOICE_IDS)[number];
@@ -49,12 +50,19 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
     label: "Gemini 3.5 Flash-Lite",
     description: "Fast, with a much larger free daily quota (~500/day).",
   },
+  {
+    id: "nemotron-super",
+    label: "NVIDIA Nemotron 3.5 Super (free)",
+    description:
+      "Large free model via OpenRouter — strong, but slower than Gemini.",
+  },
 ] as const;
 
 /** Default chain order for concrete models. */
 export const DEFAULT_MODEL_ORDER: readonly ConcreteModelId[] = [
   "gemini-flash",
   "gemini-flash-lite",
+  "nemotron-super",
 ] as const;
 
 export const DEFAULT_MODEL_CHOICE: ModelChoiceId = "auto";
@@ -92,14 +100,20 @@ export function orderedModelIds(
 }
 
 /**
- * Whether the Gemini API key is present in env. Server-side only in
- * practice (env never reaches the browser), but pure for tests.
+ * Whether the API key for a choice is present in env: Gemini models
+ * need GEMINI_API_KEY, Nemotron Super needs OPENROUTER_API_KEY, and
+ * Auto works with either. Server-side only in practice (env never
+ * reaches the browser), but pure for tests.
  */
 export function isModelConfigured(
-  _id: ModelChoiceId,
+  id: ModelChoiceId,
   env: Record<string, string | undefined>,
 ): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim());
+  const gemini = Boolean(env.GEMINI_API_KEY?.trim());
+  const openRouter = Boolean(env.OPENROUTER_API_KEY?.trim());
+  if (id === "auto") return gemini || openRouter;
+  if (id === "nemotron-super") return openRouter;
+  return gemini;
 }
 
 /**

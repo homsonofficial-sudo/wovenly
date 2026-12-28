@@ -287,7 +287,7 @@ describe("Auto fallback diagnostics", () => {
       },
       (e: unknown) => e as Error,
     );
-    expect(error.message).toContain("Both free AI models are busy");
+    expect(error.message).toContain("The free AI models are busy");
     // Per-step diagnostics: why each model failed, not just the last.
     expect(error.message).toContain("gemini-3.8-flash: quota");
     expect(error.message).toContain("gemini-3.5-flash-lite: overloaded");
@@ -395,26 +395,28 @@ describe("Auto fallback diagnostics", () => {
 });
 
 describe("timeout profiles by format", () => {
-  it("planning (json) keeps 12/38s inside the 60s route limit", () => {
+  it("planning (json) keeps 12/26/12s inside the 60s route limit", () => {
     const p = timeoutProfile("json");
     expect(p).toEqual({
       primaryMs: 12_000,
-      fallbackMs: 38_000,
+      fallbackMs: 26_000,
+      openRouterMs: 12_000,
       deadlineMs: 55_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs,
-    ).toBeLessThan(60_000);
+      p.primaryMs + p.fallbackMs + p.openRouterMs,
+    ).toBeLessThan(p.deadlineMs);
   });
-  it("generation (text) is 8/44s with a 57s deadline", () => {
+  it("generation (text) is 8/29/15s with a 57s deadline", () => {
     const p = timeoutProfile("text");
     expect(p).toEqual({
       primaryMs: 8_000,
-      fallbackMs: 44_000,
+      fallbackMs: 29_000,
+      openRouterMs: 15_000,
       deadlineMs: 57_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs,
+      p.primaryMs + p.fallbackMs + p.openRouterMs,
     ).toBeLessThan(p.deadlineMs);
     expect(p.deadlineMs).toBeLessThan(60_000);
   });
@@ -547,7 +549,7 @@ describe("Gemini overload retry", () => {
         env: {},
         overloadRetryDelayMs: 0,
       }),
-    ).rejects.toThrow(/Both free AI models are busy/);
+    ).rejects.toThrow(/The free AI models are busy/);
     expect(seen).toEqual([
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite",

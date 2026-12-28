@@ -32,8 +32,9 @@ error states when free-tier AI models are busy. The full plan is in
   "add a pricing section". Only the needed files change; everything
   else is preserved. If the preview ever breaks, **Fix with AI** sends
   the error for a minimal repair.
-- **Pick your AI model.** Auto, Gemini 3.8 Flash, or Gemini 3.5
-  Flash-Lite. Auto falls back from Flash to Flash-Lite; picking a
+- **Pick your AI model.** Auto, Gemini 3.8 Flash, Gemini 3.5
+  Flash-Lite, or NVIDIA Nemotron 3.5 Super (free, via OpenRouter).
+  Auto falls back Flash → Flash-Lite → Nemotron; picking a
   specific model uses only that model (one
   long attempt with nearly the full time budget; quick failures
   retry up to 3 attempts, never switching).
@@ -72,7 +73,9 @@ flowchart LR
 ```
 
 **AI model chain (free-tier honest):** Gemini 3.8 Flash → Gemini
-3.5 Flash-Lite, advancing automatically on quota, overload (503),
+3.5 Flash-Lite → NVIDIA Nemotron 3.5 Super VL free via OpenRouter
+(short Auto slot, only when `OPENROUTER_API_KEY` is set), advancing
+automatically on quota, overload (503),
 timeout or empty responses, with per-model diagnostics in error
 messages. Free tiers are genuinely limited — Flash is ~20
 requests/day, Flash-Lite ~500/day — and one shared platform key
@@ -113,7 +116,7 @@ Full audit: [`docs/05-security-audit.md`](docs/05-security-audit.md).
 | Language | TypeScript, strict mode |
 | UI | Tailwind CSS 4 + shadcn/ui, Geist + JetBrains Mono, Three.js hero |
 | Auth & database | Supabase Auth + Postgres, RLS on every table |
-| AI | `@google/genai` (Gemini Flash + Flash-Lite fallback), server-side only |
+| AI | `@google/genai` (Gemini Flash + Flash-Lite) + OpenRouter Nemotron 3.5 Super free, server-side only |
 | Code editing | Monaco Editor |
 | Preview | Sandpack (isolated iframe bundler) |
 | Validation | Zod everywhere AI or user input crosses a boundary |
