@@ -46,7 +46,7 @@ export async function POST(request: Request) {
         prompt: prompt.slice(0, 4000),
       }),
       schema: planSchema,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 8192,
     });
 
     const { error } = await ctx.supabase

@@ -25,7 +25,7 @@ Respond with ONLY a JSON object (no markdown fences, no commentary) matching exa
   "features": [ string ] (3-8 concrete interactive features)
 }
 
-Rules: be specific to the brief (real names, services, prices or items implied by it); never use lorem ipsum; the site is front-end only, so never promise a backend, database, payments or real booking system — forms are front-end with a success state.`;
+Keep every string short and the whole JSON under 6,000 characters so it is never truncated. Rules: be specific to the brief (real names, services, prices or items implied by it); never use lorem ipsum; the site is front-end only, so never promise a backend, database, payments or real booking system — forms are front-end with a success state.`;
 
 export function planUserPrompt(input: {
   name: string;
