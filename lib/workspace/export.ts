@@ -1,5 +1,10 @@
 import { strToU8, zipSync } from "fflate";
-import { isAllowedPath, type GeneratedFile } from "../ai/files";
+import {
+  isAllowedPath,
+  isSafeDependencyVersion,
+  sanitizePackageJson,
+  type GeneratedFile,
+} from "../ai/files";
 
 /**
  * ZIP export (Milestone 6). Builds a runnable Vite + React +
@@ -38,10 +43,15 @@ function exportPackageJson(
   existing: string | undefined,
   projectName: string,
 ): string {
+  // Re-run the allowlist sanitiser on the stored copy: export must
+  // never trust stored dependencies/scripts (defence in depth).
+  const sanitized = sanitizePackageJson([
+    { path: "package.json", content: existing ?? "{}" },
+  ]).files[0].content;
   let parsed: Record<string, unknown> = {};
-  if (existing) {
+  {
     try {
-      const value = JSON.parse(existing) as unknown;
+      const value = JSON.parse(sanitized) as unknown;
       if (value && typeof value === "object") {
         parsed = value as Record<string, unknown>;
       }
@@ -66,8 +76,13 @@ function exportPackageJson(
     "lucide-react": "^0.469.0",
     ...section(parsed.dependencies),
   };
+  const safeDev = Object.fromEntries(
+    Object.entries(section(parsed.devDependencies)).filter(([, v]) =>
+      isSafeDependencyVersion(v),
+    ),
+  );
   const devDependencies = {
-    ...section(parsed.devDependencies),
+    ...safeDev,
     // Build tooling the stored (allowlisted) package.json lacks.
     vite: "^6.3.0",
     "@vitejs/plugin-react": "^4.4.0",
@@ -75,17 +90,12 @@ function exportPackageJson(
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
   };
+  // Stored scripts are never carried into the export.
   const scripts = {
     dev: "vite",
     build: "vite build",
     preview: "vite preview",
-    ...section(parsed.scripts),
   };
-  // A stored script could point at tooling that is not installed;
-  // the three standard scripts always win.
-  scripts.dev = "vite";
-  scripts.build = "vite build";
-  scripts.preview = "vite preview";
 
   return (
     JSON.stringify(

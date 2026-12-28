@@ -233,7 +233,7 @@ export function mapGeminiError(error: unknown, model: string): AiError {
   console.error(`[wovenly-ai] upstream error model=${model}: ${detail}`);
   return new AiError(
     "upstream",
-    `The AI service returned an error (${model}): ${detail}`,
+    "The AI service returned an error. Please try again in a moment.",
     model,
   );
 }
@@ -384,10 +384,6 @@ interface ChainStep {
   client: GeminiClient;
 }
 
-function isRetryable(error: unknown): boolean {
-  return isQuotaError(error) || isOverloadedError(error) || isTimeoutError(error);
-}
-
 export type StepFailureKind =
   | "quota"
   | "timeout"
@@ -457,16 +453,28 @@ export function formatStepFailures(failures: StepFailure[]): string {
         case "timeout":
           return `${f.model}: timeout after ${formatElapsed(f.elapsedMs)}`;
         case "empty_response":
-          return `${f.model}: empty response${f.detail ? ` (${f.detail})` : ""}`;
+          return `${f.model}: empty response`;
         case "overloaded":
           return `${f.model}: overloaded (503 high demand)`;
         case "invalid_output":
-          return `${f.model}: invalid output${f.detail ? ` (${f.detail})` : ""}`;
+          return `${f.model}: invalid output`;
         default:
-          return `${f.model}: upstream${f.detail ? ` (${f.detail})` : ""}`;
+          return `${f.model}: unavailable`;
       }
     })
     .join("; ");
+}
+
+/** Plain-words reason for user-facing fallback notices. */
+export function friendlyFailureReason(kind: StepFailureKind): string {
+  switch (kind) {
+    case "quota": return "out of free quota";
+    case "timeout": return "timed out";
+    case "overloaded": return "overloaded";
+    case "empty_response": return "returned nothing";
+    case "invalid_output": return "returned unusable output";
+    default: return "unavailable";
+  }
 }
 
 function isRetryableFailure(failure: StepFailure): boolean {
@@ -688,7 +696,11 @@ async function runAiChain<T>(
         );
         continue;
       }
-      if (isRetryable(error) && stepIndex < steps.length - 1) {
+      // Any provider error advances the chain when steps remain:
+      // 401 (rotated key), 404 (renamed free model) and 400 must
+      // fall back like quota/overload/timeout do, per the picker
+      // promise. Diagnostics keep the real reason.
+      if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
         prompt = options.prompt;
@@ -734,7 +746,7 @@ async function runAiChain<T>(
           actualChoice: step.choiceId,
           actualModel: result.usage.model,
           reason: failures[0]
-            ? formatStepFailures([failures[0]]).slice(0, 200)
+            ? friendlyFailureReason(failures[0].kind)
             : null,
         }),
       };
@@ -789,7 +801,7 @@ async function runAiChain<T>(
     );
     throw new AiError(
       "invalid_output",
-      `The AI returned output Wovenly couldn't use (${lastProblem}; model ${step.model}, ${lastInvalidText.length} chars, starts: ${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 160)))}).${invalidSummary ? ` Providers tried: ${invalidSummary}.` : ""} Nothing was saved — please try again.`,
+      "The AI returned output Wovenly couldn't use. Nothing was saved — please try again, or pick a different model.",
       step.model,
     );
   }

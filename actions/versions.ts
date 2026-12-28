@@ -10,6 +10,7 @@ import {
   restoredVersionLabel,
   type VersionSummary,
 } from "@/lib/workspace/versions";
+import { insertVersionSnapshot } from "@/lib/workspace/version-insert";
 
 export type RestoreVersionResult =
   | {
@@ -141,28 +142,16 @@ export async function restoreVersionAction(
   }
 
   // Append the restore as a brand-new version — history is append-only.
-  const { data: latest } = await supabase
-    .from("project_versions")
-    .select("version_number")
-    .eq("project_id", parsedId.data)
-    .order("version_number", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const newVersionNumber = (latest?.version_number ?? 0) + 1;
   const summary = restoredVersionLabel(parsedVersion.data);
-  const { data: newVersion, error: versionError } = await supabase
-    .from("project_versions")
-    .insert({
-      project_id: parsedId.data,
-      version_number: newVersionNumber,
-      summary,
-      snapshot: files,
-      modified_paths: files.map((f) => f.path),
-      created_by: user.id,
-    })
-    .select("version_number, summary, created_at")
-    .maybeSingle();
-  if (versionError || !newVersion) {
+  const stored = await insertVersionSnapshot(supabase, {
+    projectId: parsedId.data,
+    summary,
+    snapshot: files,
+    modifiedPaths: files.map((f) => f.path),
+    createdBy: user.id,
+  });
+  const newVersionNumber = stored?.versionNumber ?? 0;
+  if (!stored) {
     notes.push(
       "Files were restored, but the new version snapshot could not be stored.",
     );
@@ -174,9 +163,9 @@ export async function restoreVersionAction(
     ok: true,
     files: files.map((f) => ({ path: f.path, content: f.content })),
     version: {
-      versionNumber: newVersion?.version_number ?? newVersionNumber,
-      summary: newVersion?.summary ?? summary,
-      createdAt: newVersion?.created_at ?? now,
+      versionNumber: newVersionNumber,
+      summary,
+      createdAt: stored?.createdAt ?? now,
       fileCount: files.length,
     },
     notes,

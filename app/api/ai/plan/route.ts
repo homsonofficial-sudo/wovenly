@@ -12,6 +12,7 @@ import {
 } from "@/lib/ai/service";
 import { planSchema } from "@/lib/validations/plan";
 import { modelChoiceSchema } from "@/lib/ai/models";
+import { isPromptDerivedName } from "@/lib/validations/project";
 
 export const maxDuration = 60;
 
@@ -52,9 +53,17 @@ export async function POST(request: Request) {
       maxOutputTokens: 8192,
     });
 
+    const stampedPlan = { ...plan, generatedAt: new Date().toISOString() };
+    const rename = isPromptDerivedName(ctx.project.name, ctx.project.prompt)
+      ? plan.siteName.trim().slice(0, 120)
+      : null;
     const { error } = await ctx.supabase
       .from("projects")
-      .update({ plan, updated_at: new Date().toISOString() })
+      .update({
+        plan: stampedPlan,
+        ...(rename && rename !== ctx.project.name ? { name: rename } : {}),
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", ctx.project.id)
       .eq("owner_id", ctx.userId);
     if (error) {
@@ -72,7 +81,7 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({
       ok: true,
-      plan,
+      plan: stampedPlan,
       usedFallback,
       fallbackNotice,
       model: usage.model,

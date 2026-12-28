@@ -119,8 +119,10 @@ export async function duplicateProjectAction(
     .eq("id", parsedId.data)
     .eq("owner_id", ctx.user.id)
     .maybeSingle();
-  if (readError)
-    return { ok: false, error: `Could not duplicate project: ${readError.message}` };
+  if (readError) {
+    console.error("[wovenly] duplicate read:", readError.message);
+    return { ok: false, error: "Could not duplicate the project. Please try again." };
+  }
   if (!source)
     return { ok: false, error: "Project not found, or you don't have access to it." };
 
@@ -136,8 +138,10 @@ export async function duplicateProjectAction(
       prompt: source.prompt,
       status: "draft",
     });
-  if (error)
-    console.error("[wovenly] duplicate project:", error.message); return { ok: false, error: "Could not duplicate the project. Please try again." };
+  if (error) {
+    console.error("[wovenly] duplicate project:", error.message);
+    return { ok: false, error: "Could not duplicate the project. Please try again." };
+  }
   revalidatePath("/dashboard");
   return { ok: true, id: copyId, message: "Project duplicated." };
 }

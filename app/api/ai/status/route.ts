@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClientOrNull } from "@/lib/supabase/server";
 import { isNvidiaConfigured, nvidiaModel } from "@/lib/ai/nvidia";
 import { openRouterModel } from "@/lib/ai/openrouter";
 import {
@@ -14,6 +15,17 @@ export const dynamic = "force-dynamic";
  * quota, and the model picker can disable unconfigured options.
  */
 export async function GET() {
+  // Signed-in only: provider configuration is not public info.
+  const supabase = await createClientOrNull();
+  const user = supabase
+    ? (await supabase.auth.getUser()).data.user
+    : null;
+  if (!user) {
+    return NextResponse.json(
+      { ok: false, error: "Please sign in again to continue." },
+      { status: 401 },
+    );
+  }
   const env = process.env;
   const geminiModel = env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
   const geminiFallbackModel =

@@ -14,6 +14,7 @@ import {
 } from "@/lib/ai/service";
 import { parseStoredPlan } from "@/lib/validations/plan";
 import { modelChoiceSchema } from "@/lib/ai/models";
+import { insertVersionSnapshot } from "@/lib/workspace/version-insert";
 
 export const maxDuration = 60;
 
@@ -49,7 +50,21 @@ export async function POST(request: Request) {
       .eq("owner_id", ctx.userId);
   };
 
-  await setStatus("generating");
+  // Concurrency guard: claim the project with a status CAS so two
+  // parallel generations cannot interleave file replacement.
+  const { data: claimed, error: claimError } = await ctx.supabase
+    .from("projects")
+    .update({ status: "generating", updated_at: new Date().toISOString() })
+    .eq("id", ctx.project.id)
+    .eq("owner_id", ctx.userId)
+    .neq("status", "generating")
+    .select("id");
+  if (claimError || !claimed || claimed.length === 0) {
+    return aiErrorResponse(
+      409,
+      "This website is already generating. Wait for it to finish, then try again.",
+    );
+  }
   try {
     // Delimiter file format, not JSON: multi-file code inside one
     // JSON string breaks on escaping/truncation (see parse-files.ts).
@@ -93,26 +108,15 @@ export async function POST(request: Request) {
       );
     if (insertError) throw new Error(insertError.message);
 
-    // Version snapshot (full copy), version_number increments.
-    const { data: latest } = await ctx.supabase
-      .from("project_versions")
-      .select("version_number")
-      .eq("project_id", ctx.project.id)
-      .order("version_number", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const versionNumber = (latest?.version_number ?? 0) + 1;
-    const { error: versionError } = await ctx.supabase
-      .from("project_versions")
-      .insert({
-        project_id: ctx.project.id,
-        version_number: versionNumber,
-        summary: data.summary,
-        snapshot: files,
-        modified_paths: files.map((f) => f.path),
-        created_by: ctx.userId,
-      });
-    if (versionError) {
+    const stored = await insertVersionSnapshot(ctx.supabase, {
+      projectId: ctx.project.id,
+      summary: data.summary,
+      snapshot: files,
+      modifiedPaths: files.map((f) => f.path),
+      createdBy: ctx.userId,
+    });
+    const versionNumber = stored?.versionNumber ?? 0;
+    if (!stored) {
       notes.push(
         "Files were saved, but the version snapshot could not be stored.",
       );

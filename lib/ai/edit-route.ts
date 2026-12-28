@@ -17,6 +17,7 @@ import {
 } from "./service";
 import { parseStoredPlan } from "@/lib/validations/plan";
 import type { ModelChoiceId } from "./models";
+import { insertVersionSnapshot } from "@/lib/workspace/version-insert";
 
 /**
  * Shared pipeline for POST /api/ai/edit and /api/ai/repair (M5).
@@ -127,25 +128,15 @@ export async function runAiEdit(
     if (upsertError) throw new Error(upsertError.message);
 
     const notes = [...data.notes];
-    const { data: latest } = await ctx.supabase
-      .from("project_versions")
-      .select("version_number")
-      .eq("project_id", ctx.project.id)
-      .order("version_number", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const versionNumber = (latest?.version_number ?? 0) + 1;
-    const { error: versionError } = await ctx.supabase
-      .from("project_versions")
-      .insert({
-        project_id: ctx.project.id,
-        version_number: versionNumber,
-        summary: input.versionLabel,
-        snapshot: data.files,
-        modified_paths: data.changedPaths,
-        created_by: ctx.userId,
-      });
-    if (versionError) {
+    const stored = await insertVersionSnapshot(ctx.supabase, {
+      projectId: ctx.project.id,
+      summary: input.versionLabel,
+      snapshot: data.files,
+      modifiedPaths: data.changedPaths,
+      createdBy: ctx.userId,
+    });
+    const versionNumber = stored?.versionNumber ?? 0;
+    if (!stored) {
       notes.push(
         "The edit was saved, but the version snapshot could not be stored.",
       );

@@ -156,3 +156,16 @@ filename is slugified.
    (it needs accounts only the owner can create). Policies were
    reviewed and anonymous denial verified live; run
    `scripts/verify-rls.mjs` before sharing widely.
+
+
+## Update 2026-12-28 — P0+P1 audit fixes
+
+- **Owner action:** run `supabase/migrations/0003_rls_hardening.sql`
+  once in the Supabase SQL editor (editor owner-escalation pin,
+  versions `created_by` check, no forged `system` messages, length
+  caps). App writes already comply.
+- AI chain now falls back on any provider error; dependency
+  versions are semver-validated (export re-sanitises); generate uses
+  a status CAS and version snapshots retry on unique violation;
+  60/hour anti-script AI guard; `/api/ai/status` requires auth;
+  raw DB/auth errors no longer reach clients.

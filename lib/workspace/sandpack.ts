@@ -1,4 +1,4 @@
-import { ALLOWED_DEPENDENCIES } from "../ai/files";
+import { ALLOWED_DEPENDENCIES, isSafeDependencyVersion } from "../ai/files";
 
 export interface WorkspaceFile {
   path: string;
@@ -74,7 +74,7 @@ export function sandpackDependencies(
         dependencies?: Record<string, unknown>;
       };
       for (const [name, version] of Object.entries(parsed.dependencies ?? {})) {
-        if (allowed.has(name) && typeof version === "string" && version.trim()) {
+        if (allowed.has(name) && isSafeDependencyVersion(version)) {
           deps[name] = version.trim();
         }
       }

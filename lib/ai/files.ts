@@ -16,6 +16,29 @@ export const ALLOWED_DEPENDENCIES = [
   "lucide-react",
 ] as const;
 
+/**
+ * Safe dependency version: a plain semver range only. Rejects URLs,
+ * git/file/link/workspace specs, dist-tags with slashes, and anything
+ * that would make npm/Sandpack fetch arbitrary code.
+ * Examples allowed: ^19.0.0, ~1.2.3, 1.2.3, >=1.0.0 <2.0.0, *, latest
+ */
+const SEMVER_RANGE =
+  /^(\*|latest|[~^]?\d+(\.\d+){0,2}(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?|(>=?|<=?)\s*\d+(\.\d+){0,2}(\s+(>=?|<=?)\s*\d+(\.\d+){0,2})?|\d+(\.\d+){0,2}\s*-\s*\d+(\.\d+){0,2})$/;
+
+export function isSafeDependencyVersion(version: unknown): version is string {
+  return (
+    typeof version === "string" &&
+    version.length <= 64 &&
+    SEMVER_RANGE.test(version.trim())
+  );
+}
+
+export const DEFAULT_DEPENDENCIES: Record<string, string> = {
+  react: "^19.0.0",
+  "react-dom": "^19.0.0",
+  "lucide-react": "^0.469.0",
+};
+
 const ROOT_FILES = ["package.json", "index.html", "README.md", ".env.example"];
 
 export function isAllowedPath(path: string): boolean {
@@ -88,11 +111,7 @@ export function sanitizePackageJson(files: GeneratedFile[]): {
 } {
   const notes: string[] = [];
   const allowed = new Set<string>(ALLOWED_DEPENDENCIES);
-  const defaultDeps = {
-    react: "^19.0.0",
-    "react-dom": "^19.0.0",
-    "lucide-react": "^0.469.0",
-  };
+  const defaultDeps = DEFAULT_DEPENDENCIES;
 
   const result = files.map((file) => {
     if (file.path !== "package.json") return file;
@@ -109,9 +128,13 @@ export function sanitizePackageJson(files: GeneratedFile[]): {
         for (const [name, version] of Object.entries(
           section as Record<string, unknown>,
         )) {
-          if (allowed.has(name) && typeof version === "string") {
-            out[name] = version;
-          } else if (!allowed.has(name)) {
+          if (allowed.has(name) && isSafeDependencyVersion(version)) {
+            out[name] = version.trim();
+          } else if (allowed.has(name)) {
+            notes.push(
+              `Replaced unsafe version for dependency "${name}" in package.json with a safe default.`,
+            );
+          } else {
             notes.push(`Removed disallowed dependency "${name}" from package.json.`);
           }
         }

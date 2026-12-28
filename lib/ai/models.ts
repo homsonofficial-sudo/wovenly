@@ -159,12 +159,10 @@ export function fallbackNotice(input: {
   const actualLabel = input.actualChoice
     ? modelLabel(input.actualChoice)
     : null;
-  const actual =
-    actualLabel && input.actualModel && input.actualModel !== actualLabel
-      ? `${actualLabel} (${input.actualModel})`
-      : (actualLabel ?? input.actualModel ?? "a fallback model");
+  const actual = actualLabel ?? "a fallback model";
   if (input.choice === "auto") {
-    return `A fallback AI model was used: ${actual}.`;
+    const why = input.reason ? ` (first choice ${input.reason})` : "";
+    return `A fallback AI model was used: ${actual}${why}.`;
   }
   const why = input.reason ? ` (${input.reason})` : "";
   return `${modelLabel(input.choice)} was busy${why}, so ${actual} was used instead.`;

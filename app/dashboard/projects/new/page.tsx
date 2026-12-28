@@ -28,9 +28,9 @@ export default async function NewProjectPage({
         Create a website project
       </h1>
       <p className="mt-2 max-w-2xl text-muted-foreground">
-        Name it and write the brief in your own words. This saves a real
-        project to your account — AI generation from this brief arrives in
-        Milestone 3.
+        Name it and write the brief in your own words. Next, the AI drafts
+        a plan for your approval, then generates real website files you can
+        preview, edit and export.
       </p>
       <Card className="mt-8">
         <CardContent className="pt-6">

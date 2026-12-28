@@ -35,6 +35,8 @@ export const planSchema = z.object({
     typography: z.string().trim().min(1).max(300),
   }),
   features: z.array(z.string().trim().min(1).max(160)).min(1).max(12),
+  /** Server-stamped when the plan was generated (sync banner). */
+  generatedAt: z.string().datetime().optional(),
 });
 
 export type WebsitePlan = z.infer<typeof planSchema>;

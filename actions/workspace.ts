@@ -5,6 +5,7 @@ import { languageForPath, sanitizePackageJson } from "@/lib/ai/files";
 import { createClientOrNull } from "@/lib/supabase/server";
 import { projectIdSchema } from "@/lib/validations/project";
 import { saveFilesSchema } from "@/lib/workspace/save-schema";
+import { insertVersionSnapshot } from "@/lib/workspace/version-insert";
 
 export type SaveFilesResult =
   | {
@@ -72,7 +73,8 @@ export async function saveProjectFilesAction(
     .eq("project_id", parsedId.data)
     .order("path", { ascending: true });
   if (readError) {
-    return { ok: false, error: `Could not load project files: ${readError.message}` };
+    console.error("[wovenly] load project files:", readError.message);
+    return { ok: false, error: "Could not load project files. Please try again." };
   }
   const existing = new Map(
     (existingRows ?? []).map((row) => [row.path as string, row.content as string]),
@@ -124,25 +126,15 @@ export async function saveProjectFilesAction(
     path,
     content: saved.find((f) => f.path === path)?.content ?? content,
   }));
-  const { data: latest } = await supabase
-    .from("project_versions")
-    .select("version_number")
-    .eq("project_id", parsedId.data)
-    .order("version_number", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const versionNumber = (latest?.version_number ?? 0) + 1;
-  const { error: versionError } = await supabase
-    .from("project_versions")
-    .insert({
-      project_id: parsedId.data,
-      version_number: versionNumber,
-      summary: `Manual edit: ${saved.map((f) => f.path).join(", ")}`,
-      snapshot,
-      modified_paths: saved.map((f) => f.path),
-      created_by: user.id,
-    });
-  if (versionError) {
+  const stored = await insertVersionSnapshot(supabase, {
+    projectId: parsedId.data,
+    summary: `Manual edit: ${saved.map((f) => f.path).join(", ")}`,
+    snapshot,
+    modifiedPaths: saved.map((f) => f.path),
+    createdBy: user.id,
+  });
+  const versionNumber = stored?.versionNumber ?? 0;
+  if (!stored) {
     notes.push(
       "Files were saved, but the version snapshot could not be stored.",
     );

@@ -3,12 +3,14 @@ import { createClientOrNull } from "@/lib/supabase/server";
 import { projectIdSchema } from "@/lib/validations/project";
 import { AiError, type AiUsage } from "./gemini";
 import { checkAiCooldown } from "./cooldown";
+import { HOURLY_AI_LIMIT, hourAgoIso, hourlyLimitExceeded } from "./hourly-limit";
 
 /**
  * Shared plumbing for /api/ai/* route handlers: auth, ownership,
  * and usage/conversation recording. Every AI route goes through here.
- * No per-user daily cap (removed at owner's request); provider quotas
- * and the fallback chain are the only limits.
+ * No per-user daily cap (removed at owner's request). A generous
+ * 60/hour anti-script guard (usage_records) protects shared free
+ * provider quota; normal use never reaches it.
  */
 
 export interface AiProject {
@@ -119,6 +121,21 @@ export async function requireAiContext(
       response: aiErrorResponse(404, "Project not found."),
     };
 
+
+  const { count: recentCount } = await supabase
+    .from("usage_records")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .gte("created_at", hourAgoIso());
+  if (hourlyLimitExceeded(recentCount ?? 0)) {
+    return {
+      ok: false,
+      response: aiErrorResponse(
+        429,
+        `You've made a lot of AI requests in the last hour (limit ${HOURLY_AI_LIMIT}/hour to protect the shared free quota). Please wait a bit and try again.`,
+      ),
+    };
+  }
 
   return {
     ok: true,

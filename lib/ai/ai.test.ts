@@ -372,7 +372,7 @@ describe("OpenRouter third fallback", () => {
     );
   });
 
-  it("invalid_output error summarises earlier provider failures", async () => {
+  it("invalid_output error is friendly (diagnostics stay in server logs)", async () => {
     const gemini = mockClient(async ({ model }) => {
       if (model === "gemini-3.8-flash") {
         throw Object.assign(new Error("429 quota"), { status: 429 });
@@ -395,9 +395,9 @@ describe("OpenRouter third fallback", () => {
       (e: unknown) => e as AiError,
     );
     expect(error.kind).toBe("invalid_output");
-    expect(error.message).toContain("gemini-3.8-flash: quota");
-    expect(error.message).toContain("gemini-3.5-flash-lite: invalid output");
-    expect(error.message).toContain("z-ai/glm-5.3:free: invalid output");
+    expect(error.message).toContain("couldn't use");
+    expect(error.message).not.toContain("gemini-3.8-flash");
+    expect(error.message).not.toContain("z-ai/glm-5.3:free");
   });
 
   it("single-provider failure message has no step summary", async () => {

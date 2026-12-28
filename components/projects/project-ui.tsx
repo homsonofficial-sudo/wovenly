@@ -13,6 +13,7 @@ import {
   duplicateProjectAction,
   updateProjectAction,
 } from "@/actions/projects";
+import { ModelPicker, useModelChoice } from "@/components/ai/model-picker";
 
 const STATUS_STYLES: Record<ProjectStatus, string> = {
   draft: "border-border bg-elevated text-muted-foreground",
@@ -61,6 +62,7 @@ export function ProjectForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  const [modelChoice, setModelChoice] = useModelChoice();
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -133,7 +135,32 @@ export function ProjectForm({
           placeholder="A calm portfolio for a Guwahati photographer — big images, a booking form, and prices up front…"
           className="flex w-full rounded-[10px] border border-border bg-elevated px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         />
+        {mode === "create" && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {[
+              "A portfolio for a wedding photographer in Guwahati",
+              "A café site with menu, timings and WhatsApp ordering",
+              "A tourist website for Assam with packages and contact",
+            ].map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => setPrompt(example)}
+                className="min-h-9 rounded-full border border-border bg-background/60 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-accent/50 hover:text-foreground"
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+      {mode === "create" && (
+        <ModelPicker
+          id="new-project-model"
+          value={modelChoice}
+          onChange={setModelChoice}
+        />
+      )}
       {error && (
         <p role="alert" className="rounded-[10px] border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-sm text-red-200">
           {error}

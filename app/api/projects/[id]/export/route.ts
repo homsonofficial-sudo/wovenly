@@ -63,8 +63,9 @@ export async function GET(
     .eq("project_id", id)
     .order("path", { ascending: true });
   if (filesError) {
+    console.error("[wovenly] export load files:", filesError.message);
     return NextResponse.json(
-      { ok: false, error: `Could not load project files: ${filesError.message}` },
+      { ok: false, error: "Could not load project files. Please try again." },
       { status: 500 },
     );
   }

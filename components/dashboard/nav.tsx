@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
@@ -22,6 +22,13 @@ const ICONS: Record<string, LucideIcon> = {
   "/dashboard/projects/new": Plus,
   "/dashboard/usage": BarChart3,
 };
+
+function PendingDot() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <span className="ml-auto size-2 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+  ) : null;
+}
 
 export function SidebarNav() {
   const pathname = usePathname() ?? "";
@@ -47,6 +54,7 @@ export function SidebarNav() {
               aria-hidden="true"
             />
             {item.label}
+            <PendingDot />
           </Link>
         );
       })}

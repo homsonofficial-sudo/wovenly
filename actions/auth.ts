@@ -36,11 +36,22 @@ export async function registerAction(
       emailRedirectTo: `${siteUrl()}/auth/callback?flow=signup&next=${encodeURIComponent(target)}`,
     },
   });
-  if (error) return { ok: false, error: error.message };
-  if (data.user && data.user.identities?.length === 0) {
+  if (error) {
+    // Generic message: never confirm whether an account exists.
+    console.error("[wovenly] register:", error.message);
     return {
       ok: false,
-      error: "An account with this email already exists. Try signing in.",
+      error: "We couldn't create your account. Check your details, or try signing in if you already have one.",
+    };
+  }
+  if (data.user && data.user.identities?.length === 0) {
+    // Existing account: respond exactly like a fresh signup so the
+    // form cannot be used to enumerate registered emails.
+    return {
+      ok: true,
+      needsVerification: true,
+      message:
+        "Check your email — we sent a verification link. Open it to confirm your account, then you'll land back here ready to sign in.",
     };
   }
   if (data.session) redirect(target);
@@ -114,6 +125,9 @@ export async function resetPasswordAction(
   const { error } = await supabase.auth.updateUser({
     password: parsed.data.password,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    console.error("[wovenly] reset password:", error.message);
+    return { ok: false, error: "We couldn't update your password. Please try again." };
+  }
   redirect("/dashboard?notice=password-updated");
 }

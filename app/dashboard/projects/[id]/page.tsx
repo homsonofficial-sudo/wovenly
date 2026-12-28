@@ -75,6 +75,13 @@ export default async function ProjectPage({
     .limit(1)
     .maybeSingle();
 
+  const planOutOfSync =
+    Boolean(plan?.generatedAt) &&
+    files.length > 0 &&
+    Boolean(latestVersion?.created_at) &&
+    new Date(plan!.generatedAt!).getTime() >
+      new Date(latestVersion!.created_at as string).getTime();
+
   return (
     <DashboardShell label={label} email={user.email}>
       <Link
@@ -124,6 +131,17 @@ export default async function ProjectPage({
           “{project.prompt}”
         </blockquote>
       ) : null}
+
+      {planOutOfSync && (
+        <p
+          role="status"
+          className="mt-6 rounded-[12px] border border-amber-400/40 bg-amber-400/10 px-5 py-4 text-sm leading-relaxed text-amber-100"
+        >
+          The plan changed since this website was generated. Regenerate the
+          website below to apply the new plan — your current version stays
+          in version history.
+        </p>
+      )}
 
       <AiPanel
         projectId={project.id}

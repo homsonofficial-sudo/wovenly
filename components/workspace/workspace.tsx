@@ -135,6 +135,30 @@ function PreviewStatus({
   return null;
 }
 
+/** Skeleton overlay while Sandpack builds — never a blank white pane. */
+function PreviewBuildingOverlay() {
+  const { sandpack } = useSandpack();
+  if (sandpack.status !== "initial" && sandpack.status !== "idle") return null;
+  return (
+    <div
+      className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center"
+      role="status"
+    >
+      <Loader2 className="size-6 animate-spin text-accent" aria-hidden="true" />
+      <p className="text-sm font-medium text-foreground">Building preview…</p>
+      <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+        Your website is compiling in its isolated sandbox. This takes a few
+        seconds the first time.
+      </p>
+      <div className="mt-2 w-full max-w-sm space-y-2" aria-hidden="true">
+        <div className="h-4 w-2/3 animate-pulse rounded bg-elevated" />
+        <div className="h-4 w-full animate-pulse rounded bg-elevated" />
+        <div className="h-24 w-full animate-pulse rounded-[10px] bg-elevated" />
+      </div>
+    </div>
+  );
+}
+
 const AI_SUGGESTIONS = [
   "Make the hero dark",
   "Add a pricing section",
@@ -935,9 +959,10 @@ export function Workspace({
           >
             <div className="flex min-h-0 flex-1 justify-center overflow-auto p-0 sm:p-3">
               <div
-                className="flex min-h-0 w-full flex-col overflow-hidden bg-white shadow-[0_24px_60px_-20px_rgb(0_0_0/0.85)] ring-1 ring-white/15 transition-[max-width] duration-300 sm:rounded-[12px]"
+                className="relative flex min-h-0 w-full flex-col overflow-hidden bg-white shadow-[0_24px_60px_-20px_rgb(0_0_0/0.85)] ring-1 ring-white/15 transition-[max-width] duration-300 sm:rounded-[12px]"
                 style={{ maxWidth: DEVICE_WIDTH[device] }}
               >
+                <PreviewBuildingOverlay />
                 <SandpackPreview
                   showNavigator={false}
                   showOpenInCodeSandbox={false}

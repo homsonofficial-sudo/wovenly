@@ -85,3 +85,19 @@ export function filterAndSortProjects<T extends ProjectListItem>(
   );
   return filtered;
 }
+
+/**
+ * True when the project name looks auto-derived from the prompt
+ * (truncated prompt title or the untitled placeholder), so plan
+ * generation may safely rename it to the plan's site name. A name
+ * the user typed themselves is never overwritten.
+ */
+export function isPromptDerivedName(
+  name: string,
+  prompt: string | null | undefined,
+): boolean {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed === "Untitled website") return true;
+  if (trimmed.endsWith("…")) return true;
+  return trimmed === deriveProjectName(prompt);
+}
