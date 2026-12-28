@@ -1,16 +1,23 @@
 import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
+import {
+  createOpenRouterClient,
+  isOpenRouterConfigured,
+  openRouterModel,
+} from "./openrouter";
 
 /**
  * Server-only Gemini service layer.
  *
  * GEMINI_API_KEY is read here and nowhere else; it is never sent to the
- * browser, logged, or included in error messages. Free-tier strategy:
- * primary model (GEMINI_MODEL, default gemini-3.8-flash, ~20 req/day);
- * on quota errors, one retry on the fallback model
- * (GEMINI_FALLBACK_MODEL, default gemini-3.5-flash-lite, ~500 req/day).
- * Invalid JSON/schema output gets one repair retry with the validation
- * error fed back, then the failure is surfaced honestly.
+ * browser, logged, or included in error messages. Free-tier fallback
+ * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
+ * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
+ * gemini-3.5-flash-lite, ~500 req/day) -> OpenRouter free models
+ * (OPENROUTER_MODEL, default openrouter/free, ~50 req/day) when
+ * OPENROUTER_API_KEY is set. Quota/overload/timeout advances the chain.
+ * Invalid JSON/schema output gets one repair retry per provider with
+ * the validation error fed back, then the failure is surfaced honestly.
  */
 
 export type AiErrorKind =
@@ -62,7 +69,7 @@ export function geminiModels(env: Record<string, string | undefined> = process.e
 export function isAiConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return Boolean(env.GEMINI_API_KEY?.trim());
+  return Boolean(env.GEMINI_API_KEY?.trim()) || isOpenRouterConfigured(env);
 }
 
 export function createGeminiClient(apiKey: string): GeminiClient {
@@ -148,6 +155,8 @@ export function mapGeminiError(error: unknown, model: string): AiError {
     error instanceof Error ? error.message : String(error ?? "unknown error");
   const detail = raw
     .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
+    .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
     .replace(/key=[^&\s]+/gi, "key=[key]")
     .slice(0, 300);
   console.error(`[wovenly-ai] upstream error model=${model}: ${detail}`);
@@ -165,10 +174,18 @@ function extractJson(text: string): unknown {
   return JSON.parse(candidate);
 }
 
-// Primary gets a short leash: an overloaded free-tier model queues for a
-// long time before answering, so fail fast and fall back to Flash-Lite.
-const PRIMARY_TIMEOUT_MS = 20_000;
-const FALLBACK_TIMEOUT_MS = 35_000;
+// Timeout budget: routes cap at maxDuration=60s on Vercel, so the
+// timeout path through the whole chain must fit inside it —
+// 15s primary + 20s Gemini fallback + 20s OpenRouter = 55s worst case.
+// Primary gets the shortest leash: an overloaded free-tier model queues
+// for a long time before answering, so fail fast and fall back.
+const PRIMARY_TIMEOUT_MS = 15_000;
+const FALLBACK_TIMEOUT_MS = 20_000;
+const OPENROUTER_TIMEOUT_MS = 20_000;
+/** Hard cap on model calls per request (chain steps + repair retries). */
+const MAX_CALLS = 5;
+/** Overall deadline so repair retries can't push past the route limit. */
+const DEADLINE_MS = 55_000;
 
 async function callWithTimeout(
   client: GeminiClient,
@@ -191,61 +208,150 @@ export interface GenerateJsonOptions<T> {
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
+  /** Injectable for tests; defaults to the real OpenRouter client. */
+  openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
 }
 
+export type AiProvider = "gemini" | "openrouter";
+
+interface ChainStep {
+  provider: AiProvider;
+  model: string;
+  timeoutMs: number;
+  client: GeminiClient;
+}
+
+function isRetryable(error: unknown): boolean {
+  return isQuotaError(error) || isOverloadedError(error) || isTimeoutError(error);
+}
+
+/**
+ * Final failure after the chain is exhausted. Quota-only failures keep
+ * the quota copy; anything else says plainly that every free provider
+ * is busy/at its limit, with sanitized upstream detail for diagnosis.
+ */
+function finalChainError(
+  errors: unknown[],
+  model: string,
+  providersTried: number,
+): AiError {
+  const last = errors[errors.length - 1];
+  if (errors.every((e) => isQuotaError(e))) {
+    return mapGeminiError(last, model);
+  }
+  if (providersTried > 1 && isRetryable(last)) {
+    const mapped = mapGeminiError(last, model);
+    return new AiError(
+      mapped.kind,
+      `All free AI providers are busy or at their limit right now. Please try again in a few minutes. (${mapped.message})`,
+      model,
+    );
+  }
+  return mapGeminiError(last, model);
+}
+
 /**
  * Generate + validate structured JSON.
- * - Missing key -> AiError not_configured (before any network call).
- * - Quota error on primary -> one attempt on fallback model.
- * - Invalid JSON/schema -> one repair retry feeding the error back.
+ * - No provider key configured -> AiError not_configured (no network call).
+ * - Chain: Gemini primary -> Gemini fallback -> OpenRouter free (if key
+ *   set; skipped silently otherwise). Quota/503-overload/timeout on one
+ *   step advances to the next.
+ * - Invalid JSON/schema -> one repair retry on the same provider feeding
+ *   the validation error back; still invalid -> advance to next provider
+ *   with the original prompt. At most MAX_CALLS model calls total.
  */
 export async function generateJson<T>(
   options: GenerateJsonOptions<T>,
-): Promise<{ data: T; usage: AiUsage; usedFallback: boolean }> {
+): Promise<{
+  data: T;
+  usage: AiUsage;
+  usedFallback: boolean;
+  provider: AiProvider;
+}> {
   const env = options.env ?? process.env;
-  const apiKey = env.GEMINI_API_KEY?.trim() ?? "";
+  const geminiKey = env.GEMINI_API_KEY?.trim() ?? "";
+  const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
   const { primary, fallback } = geminiModels(env);
-  if (!options.client && !apiKey) {
+
+  const steps: ChainStep[] = [];
+  if (options.client || geminiKey) {
+    const client = options.client ?? createGeminiClient(geminiKey);
+    steps.push({
+      provider: "gemini",
+      model: primary,
+      timeoutMs: PRIMARY_TIMEOUT_MS,
+      client,
+    });
+    if (fallback !== primary) {
+      steps.push({
+        provider: "gemini",
+        model: fallback,
+        timeoutMs: FALLBACK_TIMEOUT_MS,
+        client,
+      });
+    }
+  }
+  if (options.openRouterClient || openRouterKey) {
+    steps.push({
+      provider: "openrouter",
+      model: openRouterModel(env),
+      timeoutMs: OPENROUTER_TIMEOUT_MS,
+      client: options.openRouterClient ?? createOpenRouterClient(openRouterKey),
+    });
+  }
+  if (steps.length === 0) {
     throw new AiError(
       "not_configured",
       "AI generation isn't configured yet — the Gemini API key is missing on the server (see docs/03-gemini-setup.md).",
     );
   }
-  const client = options.client ?? createGeminiClient(apiKey);
-  const timeoutOverride = options.timeoutMs;
 
-  let model = primary;
-  let usedFallback = false;
+  const startedAt = Date.now();
+  const errors: unknown[] = [];
+  let stepIndex = 0;
+  let repairedOnStep = false;
   let prompt = options.prompt;
-  let lastUsage: AiUsage = { model, inputTokens: null, outputTokens: null };
 
-  // Up to 3 calls: primary, optional fallback on quota, optional repair.
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let call = 0; call < MAX_CALLS; call++) {
+    const step = steps[stepIndex];
+    let timeoutMs = options.timeoutMs ?? step.timeoutMs;
+    if (!options.timeoutMs) {
+      const remaining = DEADLINE_MS - (Date.now() - startedAt);
+      if (remaining <= 1_000) {
+        throw finalChainError(
+          [...errors, Object.assign(new Error("deadline"), { name: "AbortError" })],
+          step.model,
+          stepIndex + 1,
+        );
+      }
+      timeoutMs = Math.min(timeoutMs, remaining);
+    }
+
     let result: GeminiCallResult;
     try {
       result = await callWithTimeout(
-        client,
+        step.client,
         {
-          model,
+          model: step.model,
           systemInstruction: options.systemInstruction,
           prompt,
           maxOutputTokens: options.maxOutputTokens,
           signal: new AbortController().signal,
         },
-        timeoutOverride ??
-          (usedFallback ? FALLBACK_TIMEOUT_MS : PRIMARY_TIMEOUT_MS),
+        timeoutMs,
       );
     } catch (error) {
-      if ((isQuotaError(error) || isOverloadedError(error) || isTimeoutError(error)) && !usedFallback && model !== fallback) {
-        model = fallback;
-        usedFallback = true;
+      errors.push(error);
+      if (isRetryable(error) && stepIndex < steps.length - 1) {
+        stepIndex++;
+        repairedOnStep = false;
+        prompt = options.prompt;
         continue;
       }
-      throw mapGeminiError(error, model);
+      throw finalChainError(errors, step.model, stepIndex + 1);
     }
-    lastUsage = result.usage;
 
     let parsed: unknown;
     try {
@@ -254,11 +360,14 @@ export async function generateJson<T>(
       parsed = undefined;
     }
     const validated =
-      parsed === undefined
-        ? null
-        : options.schema.safeParse(parsed);
+      parsed === undefined ? null : options.schema.safeParse(parsed);
     if (validated?.success) {
-      return { data: validated.data, usage: lastUsage, usedFallback };
+      return {
+        data: validated.data,
+        usage: result.usage,
+        usedFallback: stepIndex > 0,
+        provider: step.provider,
+      };
     }
 
     const problem =
@@ -271,15 +380,27 @@ export async function generateJson<T>(
               .join("; ")
           : "the response did not match the required schema";
 
-    if (attempt === 2) {
-      throw new AiError(
-        "invalid_output",
-        `The AI returned output Wovenly couldn't use (${problem}). Nothing was saved — please try again.`,
-        model,
-      );
+    if (!repairedOnStep && call < MAX_CALLS - 1) {
+      repairedOnStep = true;
+      prompt = `${options.prompt}\n\nYour previous response was rejected because ${problem}. Respond again with ONLY the corrected JSON object, exactly matching the required shape.`;
+      continue;
     }
-    prompt = `${options.prompt}\n\nYour previous response was rejected because ${problem}. Respond again with ONLY the corrected JSON object, exactly matching the required shape.`;
+    if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
+      stepIndex++;
+      repairedOnStep = false;
+      prompt = options.prompt;
+      continue;
+    }
+    throw new AiError(
+      "invalid_output",
+      `The AI returned output Wovenly couldn't use (${problem}). Nothing was saved — please try again.`,
+      step.model,
+    );
   }
-  // Unreachable, but keeps TypeScript honest.
-  throw new AiError("invalid_output", "The AI returned unusable output.", model);
+  // Unreachable (loop always returns or throws), keeps TypeScript honest.
+  throw new AiError(
+    "invalid_output",
+    "The AI returned unusable output.",
+    steps[stepIndex].model,
+  );
 }

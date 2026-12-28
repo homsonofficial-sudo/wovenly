@@ -33,7 +33,9 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   — validated with Zod (path allowlist, size caps, dependency allowlist:
   react, react-dom, lucide-react), saved to `project_files` with a
   version snapshot, conversation log and usage record. Free-tier aware:
-  primary model with automatic fallback on quota, honest quota/error
+  primary model with automatic fallback chain (Gemini Flash-Lite, then
+  OpenRouter free models when configured) on quota/overload/timeout,
+  honest quota/error
   states, fair per-user daily cap (6 AI calls/user/day) so one user
   can't drain the shared free quota. Setup:
   [`docs/03-gemini-setup.md`](docs/03-gemini-setup.md). (BYOK — users
@@ -103,7 +105,7 @@ For recruiters reading the code:
 | Language | TypeScript, strict mode |
 | UI | Tailwind CSS + shadcn/ui, Geist/Inter + JetBrains Mono |
 | Auth & database | Supabase Auth, Postgres, Storage — Row Level Security on every table |
-| AI (Milestone 3+) | Google Gemini API, server-side only; structured JSON output validated with Zod before anything is persisted |
+| AI (Milestone 3+) | Google Gemini API + OpenRouter free-model fallback, server-side only; structured JSON output validated with Zod before anything is persisted |
 | Code editing (Milestone 4+) | Monaco Editor |
 | Preview (Milestone 4+) | Sandpack — generated code runs only inside its isolated iframe, never in the app context or on the server |
 | Tests | Vitest (unit), Playwright (end-to-end journeys) |

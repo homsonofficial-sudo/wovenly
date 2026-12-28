@@ -25,11 +25,13 @@ three, for **Production and Preview** (the default):
 | `GEMINI_API_KEY` | the key from AI Studio |
 | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` |
+| `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3a) |
+| `OPENROUTER_MODEL` | `openrouter/free` (optional; this is the default) |
 
 Then **Deployments → latest → ⋯ → Redeploy** so the new variables are
 picked up.
 
-For local development, put the same three lines in `.env.local`
+For local development, put the same lines in `.env.local`
 (gitignored). See `.env.example`.
 
 ## 3. Free-tier limits (honest numbers)
@@ -56,6 +58,35 @@ Google rotates model names and free-tier eligibility. If a model starts
 returning errors, check the current free models in AI Studio and update
 `GEMINI_MODEL` / `GEMINI_FALLBACK_MODEL` in Vercel — no code change
 needed.
+
+## 3a. OpenRouter free models (third fallback, optional)
+
+Wovenly's AI chain is:
+
+```
+Gemini 3.8 Flash (~20/day) -> Gemini 3.5 Flash-Lite (~500/day)
+  -> OpenRouter free models (~50/day)
+```
+
+Quota, overload (503) or timeout on one step automatically advances to
+the next. The OpenRouter step only runs when `OPENROUTER_API_KEY` is
+set; without it, the chain ends at Flash-Lite exactly as before.
+
+1. Create a free account at [openrouter.ai](https://openrouter.ai) and
+   generate an API key (no payment method needed for `:free` models).
+2. Add `OPENROUTER_API_KEY` in Vercel (Production + Preview), and
+   optionally `OPENROUTER_MODEL` — default `openrouter/free`, their
+   router that picks an available free model per request. You can pin a
+   specific `:free` model instead if you prefer.
+3. Redeploy.
+
+Free limits: roughly **50 requests/day** on `:free` models, rising to
+**1,000/day** once the account has ever bought $10 of credits (one-time;
+spending them doesn't drop you back). Open models are weaker at
+multi-file code generation than Gemini, so this is a last-resort
+fallback — output still goes through the same Zod validation and repair
+retry before anything is saved, and `usage_records` logs the actual
+model the router picked.
 
 ## 4. Test it live
 

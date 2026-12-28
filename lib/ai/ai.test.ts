@@ -12,6 +12,7 @@ import {
   mapGeminiError,
   type GeminiClient,
 } from "./gemini";
+import { createOpenRouterClient, openRouterModel } from "./openrouter";
 
 const validPlan = {
   siteName: "Lens & Light",
@@ -237,5 +238,180 @@ describe("generateJson", () => {
       "m",
     );
     expect(abort.kind).toBe("timeout");
+  });
+});
+
+describe("OpenRouter third fallback", () => {
+  it("falls through Gemini quota -> Gemini overload -> OpenRouter success", async () => {
+    const gemini = mockClient(async ({ model }) => {
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      throw Object.assign(new Error("503 high demand"), { status: 503 });
+    });
+    const openRouter = mockClient(async () =>
+      okResult(JSON.stringify(validPlan), "some/free-model:free"),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      openRouterClient: openRouter,
+      env: { OPENROUTER_API_KEY: "test-key" },
+    });
+    expect(result.provider).toBe("openrouter");
+    expect(result.usedFallback).toBe(true);
+    // Usage records the actual model the free router picked.
+    expect(result.usage.model).toBe("some/free-model:free");
+    expect(openRouter.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "openrouter/free" }),
+    );
+  });
+
+  it("skips OpenRouter when no key is configured", async () => {
+    let calls = 0;
+    const gemini = mockClient(async () => {
+      calls++;
+      throw Object.assign(new Error("429 quota"), { status: 429 });
+    });
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        client: gemini,
+        env: {},
+      }),
+    ).rejects.toMatchObject({ kind: "quota" });
+    // Primary + Gemini fallback only; no third call.
+    expect(calls).toBe(2);
+  });
+
+  it("honest all-providers error when every provider fails", async () => {
+    const gemini = mockClient(async ({ model }) => {
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      throw Object.assign(new Error("503 unavailable"), { status: 503 });
+    });
+    const openRouter = mockClient(async () => {
+      throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    });
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        client: gemini,
+        openRouterClient: openRouter,
+        env: { OPENROUTER_API_KEY: "test-key" },
+      }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("All free AI providers are busy"),
+    });
+  });
+
+  it("keeps quota copy when all failures are quota", async () => {
+    const quota = async () => {
+      throw Object.assign(new Error("429 quota"), { status: 429 });
+    };
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        client: mockClient(quota),
+        openRouterClient: mockClient(quota),
+        env: { OPENROUTER_API_KEY: "test-key" },
+      }),
+    ).rejects.toMatchObject({
+      kind: "quota",
+      message: expect.stringContaining("free AI quota for today is used up"),
+    });
+  });
+
+  it("advances to next provider after repair still returns invalid output", async () => {
+    const gemini = mockClient(async ({ model }) =>
+      model === "gemini-3.8-flash"
+        ? okResult("not json", model)
+        : okResult(JSON.stringify(validPlan), model),
+    );
+    const result = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      env: {},
+    });
+    expect(result.usage.model).toBe("gemini-3.5-flash-lite");
+    expect(gemini.generate).toHaveBeenCalledTimes(3); // primary, repair, fallback
+  });
+});
+
+describe("createOpenRouterClient", () => {
+  it("posts chat completions and maps usage/model", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "vendor/model:free",
+          choices: [{ message: { content: '{"ok":true}' } }],
+          usage: { prompt_tokens: 11, completion_tokens: 22 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createOpenRouterClient("secret-key", fetchFn as never);
+    const result = await client.generate({
+      model: "openrouter/free",
+      systemInstruction: "sys",
+      prompt: "hello",
+      maxOutputTokens: 50,
+      signal: new AbortController().signal,
+    });
+    expect(result.text).toBe('{"ok":true}');
+    expect(result.usage).toEqual({
+      model: "vendor/model:free",
+      inputTokens: 11,
+      outputTokens: 22,
+    });
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(
+      (init.headers as Record<string, string>).Authorization,
+    ).toBe("Bearer secret-key");
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe("openrouter/free");
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(body.messages).toHaveLength(2);
+  });
+
+  it("throws with status preserved on API errors", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ error: { code: 429, message: "rate limited" } }),
+        { status: 429, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const client = createOpenRouterClient("k", fetchFn as never);
+    await expect(
+      client.generate({
+        model: "openrouter/free",
+        systemInstruction: "s",
+        prompt: "p",
+        maxOutputTokens: 10,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ status: 429, message: "rate limited" });
+    expect(openRouterModel({})).toBe("openrouter/free");
+    expect(openRouterModel({ OPENROUTER_MODEL: "x/y:free" })).toBe("x/y:free");
   });
 });
