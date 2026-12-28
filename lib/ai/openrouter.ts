@@ -96,11 +96,11 @@ export function createOpenRouterClient(
             ],
             // Cap output tokens: free models often reject or return
             // empty on very large max_tokens (generation asks 32768).
-            max_tokens: Math.min(maxOutputTokens, 16_000),
+            max_tokens: Math.min(maxOutputTokens, 8_000),
             temperature: 0.7,
-            // Keep reasoning tokens from eating the output budget on
-            // reasoning-capable free models; harmless if unsupported.
-            reasoning: { exclude: true },
+            // No reasoning:{exclude:true}: suspected of causing empty
+            // content on some free endpoints live. The 8k max_tokens
+            // cap bounds reasoning burn instead.
             // JSON mode only for planning. Website generation is plain
             // text in a delimiter file format — forcing json_object
             // there is exactly what broke multi-file code output.
@@ -136,12 +136,23 @@ export function createOpenRouterClient(
         // Empty content (reasoning consumed the budget, model
         // overloaded): 503 so the chain treats it as retryable
         // overload, not invalid output. Reasoning text is NOT content.
+        // Include sanitized diagnostics (no content/reasoning dump)
+        // so live empties are debuggable from the error alone.
+        const reasoningLen = message?.reasoning?.length ?? 0;
+        const reasoningContentLen = message?.reasoning_content?.length ?? 0;
+        const diag = [
+          `http=${response.status}`,
+          `model=${body?.model?.trim() || model}`,
+          `finish_reason=${body?.choices?.[0]?.finish_reason ?? "none"}`,
+          `choices=${body?.choices?.length ?? 0}`,
+          `prompt_tokens=${body?.usage?.prompt_tokens ?? "?"}`,
+          `completion_tokens=${body?.usage?.completion_tokens ?? "?"}`,
+          `reasoning=${reasoningLen > 0 ? `${reasoningLen} chars` : "absent"}`,
+          `reasoning_content=${reasoningContentLen > 0 ? `${reasoningContentLen} chars` : "absent"}`,
+        ].join(", ");
         throw new OpenRouterError(
           503,
-          "OpenRouter returned an empty response" +
-            (body?.choices?.[0]?.finish_reason
-              ? ` (finish_reason: ${body.choices[0].finish_reason})`
-              : ""),
+          `OpenRouter returned an empty response (${diag})`,
         );
       }
       const result: GeminiCallResult = {

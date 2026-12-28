@@ -516,13 +516,18 @@ describe("timeout profiles by format", () => {
     });
     expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBeLessThan(60_000);
   });
-  it("generation (text) gives Flash-Lite 35s, total worst case 57s", () => {
+  it("generation (text) is 8/25/20s with a 56s deadline", () => {
     const p = timeoutProfile("text");
-    expect(p.primaryMs).toBe(10_000);
-    expect(p.fallbackMs).toBe(35_000);
-    expect(p.openRouterMs).toBe(12_000);
-    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBe(57_000);
-    expect(p.deadlineMs).toBe(57_000);
+    expect(p).toEqual({
+      primaryMs: 8_000,
+      fallbackMs: 25_000,
+      openRouterMs: 20_000,
+      deadlineMs: 56_000,
+    });
+    expect(p.primaryMs + p.fallbackMs + p.openRouterMs).toBeLessThan(
+      p.deadlineMs,
+    );
+    expect(p.deadlineMs).toBeLessThan(60_000);
   });
 });
 
@@ -573,6 +578,7 @@ describe("empty AI responses are retryable", () => {
               finish_reason: "length",
             },
           ],
+          usage: { prompt_tokens: 123, completion_tokens: 456 },
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
@@ -591,9 +597,34 @@ describe("empty AI responses are retryable", () => {
       status: 503,
       message: expect.stringContaining("empty response"),
     });
+    // Diagnostics: model, finish_reason, choices, usage, reasoning
+    // presence/length — but never the reasoning text itself.
+    let caught: unknown;
+    try {
+      await client.generate({
+        model: "openrouter/free",
+        systemInstruction: "s",
+        prompt: "p",
+        maxOutputTokens: 32768,
+        format: "text",
+        signal: new AbortController().signal,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    const msg = (caught as Error).message;
+    expect(msg).toContain("http=200");
+    expect(msg).toContain("model=vendor/reasoner:free");
+    expect(msg).toContain("finish_reason=length");
+    expect(msg).toContain("choices=1");
+    expect(msg).toContain("prompt_tokens=123");
+    expect(msg).toContain("completion_tokens=456");
+    expect(msg).toContain("reasoning=11 chars");
+    expect(msg).toContain("reasoning_content=absent");
+    expect(msg).not.toContain("thinking...");
   });
 
-  it("OpenRouter caps max_tokens at 16000 and excludes reasoning", async () => {
+  it("OpenRouter caps max_tokens at 8000, sends no reasoning field", async () => {
     const fetchFn = vi.fn(async () =>
       new Response(
         JSON.stringify({
@@ -614,8 +645,8 @@ describe("empty AI responses are retryable", () => {
     });
     const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     const body = JSON.parse(init.body as string);
-    expect(body.max_tokens).toBe(16_000);
-    expect(body.reasoning).toEqual({ exclude: true });
+    expect(body.max_tokens).toBe(8_000);
+    expect(body.reasoning).toBeUndefined();
     expect(body.response_format).toBeUndefined();
   });
 });

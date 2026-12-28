@@ -239,10 +239,10 @@ function extractJson(text: string): unknown {
 // 20s OpenRouter = 55s worst case. Primary gets a short leash: an
 // overloaded free-tier model queues for a long time before answering,
 // so fail fast and fall back.
-// Generation (text, tens of thousands of chars of files): primary 10s
-// (fail fast when overloaded) + Flash-Lite 35s (the workhorse — it
-// needs real time to write the files; 20s was not enough live) +
-// OpenRouter 12s = 57s worst case.
+// Generation (text, tens of thousands of chars of files): primary 8s
+// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 25s +
+// OpenRouter 20s (real time to write files — 12s starved it live),
+// deadline 56s inside the 60s route limit.
 export interface TimeoutProfile {
   primaryMs: number;
   fallbackMs: number;
@@ -253,10 +253,10 @@ export interface TimeoutProfile {
 export function timeoutProfile(format: AiFormat): TimeoutProfile {
   return format === "text"
     ? {
-        primaryMs: 10_000,
-        fallbackMs: 35_000,
-        openRouterMs: 12_000,
-        deadlineMs: 57_000,
+        primaryMs: 8_000,
+        fallbackMs: 25_000,
+        openRouterMs: 20_000,
+        deadlineMs: 56_000,
       }
     : {
         primaryMs: 15_000,
