@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateText, type GeminiClient } from "./gemini";
-import { createOpenRouterClient } from "./openrouter";
 import { parseGeneratedFiles, validateGeneratedFiles } from "./parse-files";
 import { GENERATE_SYSTEM_PROMPT } from "./prompts";
 
@@ -169,28 +168,4 @@ describe("generateText chain", () => {
     expect(GENERATE_SYSTEM_PROMPT).toContain("no JSON");
   });
 
-  it("OpenRouter omits response_format for text format", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "vendor/model:free",
-          choices: [{ message: { content: SITE } }],
-          usage: { prompt_tokens: 1, completion_tokens: 2 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("k", fetchFn as never);
-    await client.generate({
-      model: "openrouter/free",
-      systemInstruction: "s",
-      prompt: "p",
-      maxOutputTokens: 10,
-      format: "text",
-      signal: new AbortController().signal,
-    });
-    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    const body = JSON.parse(init.body as string);
-    expect(body.response_format).toBeUndefined();
-  });
 });

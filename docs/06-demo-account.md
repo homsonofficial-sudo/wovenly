@@ -57,8 +57,8 @@ Put something like this in the README / your application:
 ## Quota warning — read this
 
 Demo visitors are real signed-in users on the shared platform AI key.
-They can generate/edit sites and **spend the free daily Gemini/
-OpenRouter quota** that your own account also uses, and they can
+They can generate/edit sites and **spend the free daily Gemini
+quota** that your own account also uses, and they can
 delete the demo project. Mitigations:
 
 - Share the password only where you mean to (applications, portfolio),

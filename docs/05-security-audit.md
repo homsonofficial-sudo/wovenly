@@ -63,12 +63,12 @@ It did find several hardening gaps, all fixed in this milestone
 
 ### Secrets
 
-- `GEMINI_API_KEY` / `OPENROUTER_API_KEY` are read only in
-  `lib/ai/gemini.ts` / `openrouter.ts` (server modules), never
-  `NEXT_PUBLIC_`, never sent to the browser. `sanitizeForLog` strips
-  key-shaped strings (`AIza…`, `sk-or-…`, `Bearer …`, `key=…`) from
-  anything logged or surfaced; chain diagnostics show provider/model/
-  failure kind, never credentials.
+- `GEMINI_API_KEY` is read only in `lib/ai/gemini.ts` (server
+  module), never `NEXT_PUBLIC_`, never sent to the browser.
+  `sanitizeForLog` strips key-shaped strings (`AIza…`, `Bearer …`,
+  `key=…`) from anything logged or surfaced; chain diagnostics show
+  model/failure kind, never credentials. (NVIDIA/OpenRouter clients
+  were removed 2026-12-28 — see docs/03-gemini-setup.md §3a.)
 - `lib/supabase/env.ts` keeps the direct
   `process.env.NEXT_PUBLIC_…` references Next.js needs for browser
   inlining (the M1 Google-sign-in bug). Only public values live there:
@@ -133,7 +133,7 @@ filename is slugified.
 
 ## Residual risks (honest list)
 
-1. **Shared AI quota.** One platform Gemini/OpenRouter key serves all
+1. **Shared AI quota.** One platform Gemini key serves all
    users; a heavy user (or demo-account visitor) can exhaust the free
    daily quota for everyone. Mitigations today: fallback chain,
    cooldown, honest quota UI. Real fixes later: BYOK, paid tier, or
@@ -146,8 +146,8 @@ filename is slugified.
 4. **Demo account.** Anyone with the demo password acts as that user,
    including spending AI quota and deleting demo projects. Rotate the
    password when not actively sharing (docs/06-demo-account.md).
-5. **Free-tier providers.** Gemini/OpenRouter free endpoints may
-   retain prompts per their terms; users shouldn't paste secrets into
+5. **Free-tier provider.** Gemini free endpoints may retain prompts
+   per their terms; users shouldn't paste secrets into
    briefs. Generated sites are front-end only.
 6. **No audit log / 2FA / session management UI.** Supabase Auth
    defaults apply. Acceptable for a portfolio project; would be

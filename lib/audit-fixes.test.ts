@@ -145,7 +145,7 @@ describe("hourly guard + auto-rename + notice", () => {
     // Strict choice: never a fallback notice (no switching).
     expect(
       fallbackNotice({
-        choice: "nemotron-super",
+        choice: "gemini-flash",
         usedFallback: true,
         actualChoice: "gemini-flash-lite",
         actualModel: "gemini-3.5-flash-lite",

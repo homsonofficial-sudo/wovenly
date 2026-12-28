@@ -1,16 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import type { z } from "zod";
 import {
-  createNvidiaClient,
-  isNvidiaConfigured,
-  nvidiaModel,
-} from "./nvidia";
-import {
-  createOpenRouterClient,
-  isOpenRouterConfigured,
-  openRouterModel,
-} from "./openrouter";
-import {
   DEFAULT_MODEL_CHOICE,
   fallbackNotice,
   modelLabel,
@@ -26,17 +16,11 @@ import {
  * browser, logged, or included in error messages. Free-tier fallback
  * chain: Gemini primary (GEMINI_MODEL, default gemini-3.8-flash,
  * ~20 req/day) -> Gemini fallback (GEMINI_FALLBACK_MODEL, default
- * gemini-3.5-flash-lite, ~500 req/day) -> NVIDIA Nemotron via NIM
- * free endpoints (NVIDIA_MODEL, default
- * nvidia/nemotron-3.5-lightning-30b-a3b, ~40 req/min ceiling) when
- * NVIDIA_API_KEY is set -> OpenRouter free models (OPENROUTER_MODEL,
- * default recursive/flint-v1.1:free with provider-side free-model
- * fallbacks in Auto mode, ~50 req/day) when OPENROUTER_API_KEY is set.
+ * gemini-3.5-flash-lite, ~500 req/day).
  * Auto: quota/overload/timeout advances the chain; invalid output
- * gets one repair retry per provider. A specific user choice is
+ * gets one repair retry per model. A specific user choice is
  * strict: only that model, never another model. Its first attempt
- * gets nearly the whole deadline (slow free endpoints can stream
- * useful output for ~50s); only fast failures retry, up to 3
+ * gets nearly the whole deadline; only fast failures retry, up to 3
  * attempts total (repair retries count as attempts).
  * Planning uses JSON (generateJson); website generation uses plain
  * text in a delimiter file format (generateText + lib/ai/parse-files)
@@ -84,12 +68,6 @@ export interface GeminiClient {
     /** "json" forces JSON output mode; "text" leaves output plain. */
     format: AiFormat;
     signal: AbortSignal;
-    /**
-     * False for a strict user choice: providers with their own
-     * model-fallback routing (OpenRouter `models` array) must try
-     * only the requested model. Defaults to true (Auto).
-     */
-    allowProviderFallback?: boolean;
   }): Promise<GeminiCallResult>;
 }
 
@@ -103,18 +81,14 @@ export function geminiModels(env: Record<string, string | undefined> = process.e
 export function isAiConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return (
-    Boolean(env.GEMINI_API_KEY?.trim()) ||
-    isNvidiaConfigured(env) ||
-    isOpenRouterConfigured(env)
-  );
+  return Boolean(env.GEMINI_API_KEY?.trim());
 }
 
 /**
  * Extract text from a Gemini response. An empty response (safety block,
  * MAX_TOKENS spent on thinking, overloaded model returning nothing) is
  * thrown as a 503-style error so the chain treats it as retryable
- * overload and advances to the next provider, instead of surfacing as
+ * overload and advances to the next model, instead of surfacing as
  * invalid output. finishReason/blockReason are included for diagnosis.
  */
 export function geminiResponseText(response: {
@@ -210,8 +184,6 @@ export function isTimeoutError(error: unknown): boolean {
 export function sanitizeForLog(text: string): string {
   return text
     .replace(/AIza[0-9A-Za-z_-]+/g, "[key]")
-    .replace(/sk-or-[0-9A-Za-z_-]+/g, "[key]")
-    .replace(/nvapi-[0-9A-Za-z_-]+/g, "[key]")
     .replace(/Bearer\s+[^\s]+/gi, "Bearer [key]")
     .replace(/key=[^&\s]+/gi, "key=[key]");
 }
@@ -265,20 +237,17 @@ function extractJson(text: string): unknown {
 
 // Timeout budgets by format: routes cap at maxDuration=60s on Vercel,
 // so the timeout path through the whole chain must fit inside it.
-// Planning (json, small output): 12s primary + 15s Gemini fallback +
-// 12s NVIDIA + 12s OpenRouter = 51s, deadline 55s. Primary gets a
-// short leash: an overloaded free-tier model queues for a long time
-// before answering, so fail fast and fall back.
+// Planning (json, small output): 12s primary + 38s fallback,
+// deadline 55s. Primary gets a short leash: an overloaded free-tier
+// model queues for a long time before answering, so fail fast and
+// fall back to Flash-Lite with most of the budget.
 // Generation (text, tens of thousands of chars of files): primary 8s
-// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 20s +
-// NVIDIA Nemotron 15s + OpenRouter 12s, deadline 57s inside the 60s
-// route limit. The deadline truncates later steps, so overload
-// retries/repair retries can never push past it.
+// (Gemini 503s fast when overloaded, fail fast) + Flash-Lite 44s,
+// deadline 57s inside the 60s route limit. The deadline truncates
+// retries, so overload/repair retries can never push past it.
 export interface TimeoutProfile {
   primaryMs: number;
   fallbackMs: number;
-  nvidiaMs: number;
-  openRouterMs: number;
   deadlineMs: number;
 }
 
@@ -286,40 +255,32 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
   return format === "text"
     ? {
         primaryMs: 8_000,
-        fallbackMs: 20_000,
-        nvidiaMs: 15_000,
-        openRouterMs: 12_000,
+        fallbackMs: 44_000,
         deadlineMs: 57_000,
       }
     : {
         primaryMs: 12_000,
-        fallbackMs: 15_000,
-        nvidiaMs: 12_000,
-        openRouterMs: 12_000,
+        fallbackMs: 38_000,
         deadlineMs: 55_000,
       };
 }
 
 /**
- * Hard cap on model calls per request (4 chain steps + repair
+ * Hard cap on model calls per request (2 chain steps + repair
  * retries + Gemini overload retries). The chain deadline is the
  * real budget guard; this only stops pathological fast-error loops.
  */
-const MAX_CALLS = 8;
+const MAX_CALLS = 6;
 /** Strict user choice: same model only, at most this many attempts. */
 const STRICT_MAX_ATTEMPTS = 3;
 const STRICT_RETRY_BACKOFF_MS = 2_000;
 /**
- * Strict first-attempt leash. Live NVIDIA logs (2026-12-28) showed
- * Nemotron Lightning streaming 7,344 chars in a 35s plan attempt
- * (~210 chars/s) before being cut off, then 2,445 chars in the 18s
- * retry — the model was working, just slow. Splitting the deadline
- * across attempts therefore wastes the partial generation. Give a
- * strict attempt nearly the whole deadline instead (50s of the 55s
- * plan deadline, 52s of the 57s text deadline, leaving ~5s for
- * persistence/response), and only retry failures that came back
- * fast (see STRICT_FAST_FAILURE_MS), where a fresh attempt still
- * has a realistic budget.
+ * Strict first-attempt leash: give a strict attempt nearly the whole
+ * deadline (50s of the 55s plan deadline, 52s of the 57s text
+ * deadline, leaving ~5s for persistence/response), and only retry
+ * failures that came back fast (see STRICT_FAST_FAILURE_MS), where a
+ * fresh attempt still has a realistic budget. Splitting the deadline
+ * across attempts wastes a slow generation cut off mid-stream.
  */
 const STRICT_ATTEMPT_MS: Record<AiFormat, number> = {
   json: 50_000,
@@ -401,10 +362,6 @@ export interface GenerateOptions {
   maxOutputTokens: number;
   /** Injectable for tests; defaults to the real SDK client. */
   client?: GeminiClient;
-  /** Injectable for tests; defaults to the real NVIDIA NIM client. */
-  nvidiaClient?: GeminiClient;
-  /** Injectable for tests; defaults to the real OpenRouter client. */
-  openRouterClient?: GeminiClient;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
   /**
@@ -429,13 +386,10 @@ export interface GenerateTextOptions<T> extends GenerateOptions {
   repairHint?: string;
 }
 
-export type AiProvider = "gemini" | "nvidia" | "openrouter";
-
 export interface GenerateResult<T> {
   data: T;
   usage: AiUsage;
   usedFallback: boolean;
-  provider: AiProvider;
   /** What the user asked for ("auto" when unspecified). */
   requestedModel: ModelChoiceId;
   /** Catalog id of the model that actually answered. */
@@ -446,7 +400,6 @@ export interface GenerateResult<T> {
 
 interface ChainStep {
   choiceId: ConcreteModelId;
-  provider: AiProvider;
   model: string;
   timeoutMs: number;
   client: GeminiClient;
@@ -460,9 +413,8 @@ export type StepFailureKind =
   | "invalid_output"
   | "upstream";
 
-/** One provider step's failure, kept for the final error summary. */
+/** One model step's failure, kept for the final error summary. */
 export interface StepFailure {
-  provider: AiProvider;
   model: string;
   kind: StepFailureKind;
   /** Short sanitized detail (~80 chars max), never key-shaped. */
@@ -491,7 +443,6 @@ function classifyStepFailure(
           ? "overloaded"
           : "upstream";
   return {
-    provider: step.provider,
     model: step.model,
     kind,
     detail: shortDetail(raw),
@@ -507,10 +458,9 @@ function formatElapsed(elapsedMs: number): string {
 
 /**
  * Compact per-step summary, e.g. "gemini-3.8-flash: quota;
- * gemini-3.5-flash-lite: timeout after 35s; recursive/flint-v1.1:free: empty
- * response". Without this, only the last provider's failure was
- * visible live and earlier steps (quota? timeout? overload?) were
- * undiagnosable.
+ * gemini-3.5-flash-lite: timeout after 35s". Without this, only the
+ * last model's failure was visible live and earlier steps (quota?
+ * timeout? overload?) were undiagnosable.
  */
 export function formatStepFailures(failures: StepFailure[]): string {
   return failures
@@ -556,17 +506,17 @@ function isRetryableFailure(failure: StepFailure): boolean {
 
 /**
  * Final failure after the chain is exhausted. Quota-only failures keep
- * the quota copy; anything else says plainly that every free provider
- * is busy/at their limit. When more than one provider was tried, the
+ * the quota copy; anything else says plainly that both free models
+ * are busy/at their limit. When more than one model was tried, the
  * message (and server log) carries a per-step failure summary so it
- * is visible why each provider failed, not just the last one.
- * Single-provider failures keep their previous message unchanged.
+ * is visible why each model failed, not just the last one.
+ * Single-model failures keep their previous message unchanged.
  */
 /** Server-side only: full per-step detail for Vercel logs (sanitized). */
 function logFailureDetails(scope: string, failures: StepFailure[]): void {
   for (const f of failures) {
     console.error(
-      `[wovenly-ai] ${scope} step provider=${f.provider} model=${f.model} kind=${f.kind} elapsedMs=${f.elapsedMs} detail=${sanitizeForLog(f.detail).slice(0, 500)}`,
+      `[wovenly-ai] ${scope} step model=${f.model} kind=${f.kind} elapsedMs=${f.elapsedMs} detail=${sanitizeForLog(f.detail).slice(0, 500)}`,
     );
   }
 }
@@ -592,7 +542,7 @@ function finalChainError(
     const mapped = mapGeminiError(lastError, model);
     return new AiError(
       mapped.kind,
-      `All free AI providers are busy or at their limit right now. Please try again in a few minutes. (${summary})`,
+      `Both free AI models are busy or at their limit right now. Please try again in a few minutes. (${summary})`,
       model,
     );
   }
@@ -637,14 +587,12 @@ function finalStrictError(
 }
 
 /**
- * Shared provider chain for JSON (planning) and text (generation).
- * - No provider key configured -> AiError not_configured (no network call).
- * - Auto chain: Gemini primary -> Gemini fallback -> NVIDIA Nemotron
- *   (if key set) -> OpenRouter free (if key set; each skipped silently
- *   when unconfigured). Any provider error advances to the next step;
+ * Shared model chain for JSON (planning) and text (generation).
+ * - No Gemini key configured -> AiError not_configured (no network call).
+ * - Auto chain: Gemini primary -> Gemini fallback. Any error advances to the next step;
  *   a Gemini 503 overload first retries the same step once after ~3s
  *   backoff (deadline permitting), then advances. Invalid output ->
- *   one repair retry on the same provider, then advance with the
+ *   one repair retry on the same model, then advance with the
  *   original prompt. At most MAX_CALLS model calls total.
  * - Strict choice (specific model): only that step exists. The
  *   first attempt gets nearly the whole deadline (50s plan / 52s
@@ -666,8 +614,6 @@ async function runAiChain<T>(
 ): Promise<GenerateResult<T>> {
   const env = options.env ?? process.env;
   const geminiKey = env.GEMINI_API_KEY?.trim() ?? "";
-  const nvidiaKey = env.NVIDIA_API_KEY?.trim() ?? "";
-  const openRouterKey = env.OPENROUTER_API_KEY?.trim() ?? "";
   const { primary, fallback } = geminiModels(env);
   const timeouts = timeoutProfile(options.format);
 
@@ -677,35 +623,15 @@ async function runAiChain<T>(
     const client = options.client ?? createGeminiClient(geminiKey);
     available.push({
       choiceId: "gemini-flash",
-      provider: "gemini",
       model: primary,
       timeoutMs: timeouts.primaryMs,
       client,
     });
     available.push({
       choiceId: "gemini-flash-lite",
-      provider: "gemini",
       model: fallback,
       timeoutMs: timeouts.fallbackMs,
       client,
-    });
-  }
-  if (options.nvidiaClient || nvidiaKey) {
-    available.push({
-      choiceId: "nemotron-super",
-      provider: "nvidia",
-      model: nvidiaModel(env),
-      timeoutMs: timeouts.nvidiaMs,
-      client: options.nvidiaClient ?? createNvidiaClient(nvidiaKey),
-    });
-  }
-  if (options.openRouterClient || openRouterKey) {
-    available.push({
-      choiceId: "glm-free",
-      provider: "openrouter",
-      model: openRouterModel(env),
-      timeoutMs: timeouts.openRouterMs,
-      client: options.openRouterClient ?? createOpenRouterClient(openRouterKey),
     });
   }
   if (
@@ -714,23 +640,18 @@ async function runAiChain<T>(
   ) {
     throw new AiError(
       "not_configured",
-      `${modelLabel(modelChoice)} isn't configured on the server yet — its provider API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.`,
+      `${modelLabel(modelChoice)} isn't configured on the server yet — the Gemini API key is missing (see docs/03-gemini-setup.md). Pick Auto or another model.`,
     );
   }
   const strict = modelChoice !== "auto";
-  // Auto: every configured model in default order. Strict: only the
-  // chosen model (orderedModelIds returns just it). Dedupe identical
-  // provider+model steps (env can point both Gemini slots at the
-  // same model).
+  // Auto: both models in default order. Strict: only the chosen
+  // model (orderedModelIds returns just it). Dedupe identical model
+  // steps (env can point both Gemini slots at the same model).
   const steps: ChainStep[] = [];
   for (const choiceId of orderedModelIds(modelChoice)) {
     const step = available.find((s) => s.choiceId === choiceId);
     if (!step) continue;
-    if (
-      steps.some(
-        (s) => s.provider === step.provider && s.model === step.model,
-      )
-    ) {
+    if (steps.some((s) => s.model === step.model)) {
       continue;
     }
     steps.push(step);
@@ -738,7 +659,7 @@ async function runAiChain<T>(
   if (steps.length === 0) {
     throw new AiError(
       "not_configured",
-      "AI generation isn't configured yet — no AI provider key (Gemini, NVIDIA or OpenRouter) is set on the server (see docs/03-gemini-setup.md).",
+      "AI generation isn't configured yet — no Gemini API key is set on the server (see docs/03-gemini-setup.md).",
     );
   }
 
@@ -825,7 +746,6 @@ async function runAiChain<T>(
           maxOutputTokens: options.maxOutputTokens,
           format: options.format,
           signal: new AbortController().signal,
-          allowProviderFallback: !strict,
         },
         timeoutMs,
       );
@@ -848,7 +768,6 @@ async function runAiChain<T>(
       }
       const remainingMs = timeouts.deadlineMs - (Date.now() - startedAt);
       if (
-        step.provider === "gemini" &&
         isOverloadedError(error) &&
         !isQuotaError(error) &&
         !isTimeoutError(error) &&
@@ -865,10 +784,9 @@ async function runAiChain<T>(
         );
         continue;
       }
-      // Auto: any provider error advances the chain when steps
-      // remain — 401 (rotated key), 404 (renamed free model) and 400
-      // fall back like quota/overload/timeout. Diagnostics keep the
-      // real reason.
+      // Auto: any error advances the chain when a step remains —
+      // 401 (rotated key), 404 (renamed model) and 400 fall back
+      // like quota/overload/timeout. Diagnostics keep the real reason.
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
@@ -916,7 +834,6 @@ async function runAiChain<T>(
         data: validated.data,
         usage: result.usage,
         usedFallback,
-        provider: step.provider,
         requestedModel: modelChoice,
         actualModelChoice: step.choiceId,
         fallbackNotice: fallbackNotice({
@@ -933,7 +850,6 @@ async function runAiChain<T>(
     lastInvalidText = result.text;
     lastProblem = validated.problem;
     const invalidFailure: StepFailure = {
-      provider: step.provider,
       model: step.model,
       kind: "invalid_output",
       detail: shortDetail(validated.problem),

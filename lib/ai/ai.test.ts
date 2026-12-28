@@ -17,16 +17,6 @@ import {
   timeoutProfile,
   type GeminiClient,
 } from "./gemini";
-import {
-  createNvidiaClient,
-  isNvidiaConfigured,
-  nvidiaModel,
-} from "./nvidia";
-import {
-  createOpenRouterClient,
-  openRouterModel,
-  openRouterModels,
-} from "./openrouter";
 
 const validPlan = {
   siteName: "Lens & Light",
@@ -255,37 +245,8 @@ describe("generateJson", () => {
   });
 });
 
-describe("OpenRouter third fallback", () => {
-  it("falls through Gemini quota -> Gemini overload -> OpenRouter success", async () => {
-    const gemini = mockClient(async ({ model }) => {
-      if (model === "gemini-3.8-flash") {
-        throw Object.assign(new Error("429 quota"), { status: 429 });
-      }
-      throw Object.assign(new Error("503 high demand"), { status: 503 });
-    });
-    const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "some/free-model:free"),
-    );
-    const result = await generateJson({
-      systemInstruction: "s",
-      prompt: "p",
-      schema: planSchema,
-      maxOutputTokens: 100,
-      client: gemini,
-      openRouterClient: openRouter,
-      env: { OPENROUTER_API_KEY: "test-key" },
-      overloadRetryDelayMs: 0,
-    });
-    expect(result.provider).toBe("openrouter");
-    expect(result.usedFallback).toBe(true);
-    // Usage records the actual model the free router picked.
-    expect(result.usage.model).toBe("some/free-model:free");
-    expect(openRouter.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "recursive/flint-v1.1:free" }),
-    );
-  });
-
-  it("skips OpenRouter when no key is configured", async () => {
+describe("Auto fallback diagnostics", () => {
+  it("chain ends at Flash-Lite (no third model)", async () => {
     let calls = 0;
     const gemini = mockClient(async () => {
       calls++;
@@ -305,15 +266,12 @@ describe("OpenRouter third fallback", () => {
     expect(calls).toBe(2);
   });
 
-  it("honest all-providers error when every provider fails", async () => {
+  it("honest all-models error when both models fail", async () => {
     const gemini = mockClient(async ({ model }) => {
       if (model === "gemini-3.8-flash") {
         throw Object.assign(new Error("429 quota"), { status: 429 });
       }
       throw Object.assign(new Error("503 unavailable"), { status: 503 });
-    });
-    const openRouter = mockClient(async () => {
-      throw Object.assign(new Error("aborted"), { name: "AbortError" });
     });
     const error = await generateJson({
       systemInstruction: "s",
@@ -321,8 +279,7 @@ describe("OpenRouter third fallback", () => {
       schema: planSchema,
       maxOutputTokens: 100,
       client: gemini,
-      openRouterClient: openRouter,
-      env: { OPENROUTER_API_KEY: "test-key" },
+      env: {},
       overloadRetryDelayMs: 0,
     }).then(
       (): Error => {
@@ -330,11 +287,10 @@ describe("OpenRouter third fallback", () => {
       },
       (e: unknown) => e as Error,
     );
-    expect(error.message).toContain("All free AI providers are busy");
-    // Per-step diagnostics: why each provider failed, not just the last.
+    expect(error.message).toContain("Both free AI models are busy");
+    // Per-step diagnostics: why each model failed, not just the last.
     expect(error.message).toContain("gemini-3.8-flash: quota");
     expect(error.message).toContain("gemini-3.5-flash-lite: overloaded");
-    expect(error.message).toContain("recursive/flint-v1.1:free: timeout after");
   });
 
   it("keeps quota copy when all failures are quota", async () => {
@@ -348,8 +304,7 @@ describe("OpenRouter third fallback", () => {
         schema: planSchema,
         maxOutputTokens: 100,
         client: mockClient(quota),
-        openRouterClient: mockClient(quota),
-        env: { OPENROUTER_API_KEY: "test-key" },
+        env: {},
       }),
     ).rejects.toMatchObject({
       kind: "quota",
@@ -361,8 +316,7 @@ describe("OpenRouter third fallback", () => {
       schema: planSchema,
       maxOutputTokens: 100,
       client: mockClient(quota),
-      openRouterClient: mockClient(quota),
-      env: { OPENROUTER_API_KEY: "test-key" },
+      env: {},
     }).then(
       (): Error => {
         throw new Error("expected rejection");
@@ -370,7 +324,7 @@ describe("OpenRouter third fallback", () => {
       (e: unknown) => e as Error,
     );
     expect(quotaError.message).toContain(
-      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; recursive/flint-v1.1:free: quota",
+      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota",
     );
   });
 
@@ -381,15 +335,13 @@ describe("OpenRouter third fallback", () => {
       }
       return okResult("not json", model);
     });
-    const openRouter = mockClient(async () => okResult("also not json"));
     const error = await generateJson({
       systemInstruction: "s",
       prompt: "p",
       schema: planSchema,
       maxOutputTokens: 100,
       client: gemini,
-      openRouterClient: openRouter,
-      env: { OPENROUTER_API_KEY: "test-key" },
+      env: {},
     }).then(
       (): AiError => {
         throw new Error("expected rejection");
@@ -399,10 +351,9 @@ describe("OpenRouter third fallback", () => {
     expect(error.kind).toBe("invalid_output");
     expect(error.message).toContain("couldn't use");
     expect(error.message).not.toContain("gemini-3.8-flash");
-    expect(error.message).not.toContain("recursive/flint-v1.1:free");
   });
 
-  it("single-provider failure message has no step summary", async () => {
+  it("single-model failure message has no step summary", async () => {
     const gemini = mockClient(async () => {
       throw Object.assign(new Error("429 quota"), { status: 429 });
     });
@@ -424,7 +375,7 @@ describe("OpenRouter third fallback", () => {
     expect(error.message).not.toContain("gemini-3.8-flash: quota");
   });
 
-  it("advances to next provider after repair still returns invalid output", async () => {
+  it("advances to next model after repair still returns invalid output", async () => {
     const gemini = mockClient(async ({ model }) =>
       model === "gemini-3.8-flash"
         ? okResult("not json", model)
@@ -443,130 +394,27 @@ describe("OpenRouter third fallback", () => {
   });
 });
 
-describe("createOpenRouterClient", () => {
-  it("posts chat completions and maps usage/model", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "vendor/model:free",
-          choices: [{ message: { content: '{"ok":true}' } }],
-          usage: { prompt_tokens: 11, completion_tokens: 22 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("secret-key", fetchFn as never);
-    const result = await client.generate({
-      model: "openrouter/free",
-      systemInstruction: "sys",
-      prompt: "hello",
-      maxOutputTokens: 50,
-      format: "json",
-      signal: new AbortController().signal,
-    });
-    expect(result.text).toBe('{"ok":true}');
-    expect(result.usage).toEqual({
-      model: "vendor/model:free",
-      inputTokens: 11,
-      outputTokens: 22,
-    });
-    const [url, init] = fetchFn.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
-    expect(
-      (init.headers as Record<string, string>).Authorization,
-    ).toBe("Bearer secret-key");
-    const body = JSON.parse(init.body as string);
-    expect(body.model).toBe("openrouter/free");
-    expect(body.models).toEqual([
-      "openrouter/free",
-      "prime-intellect/intellect-4:free",
-      "z-ai/glm-5.3:free",
-    ]);
-    expect(body.response_format).toEqual({ type: "json_object" });
-    expect(body.messages).toHaveLength(2);
-  });
-
-  it("strict choice sends only the chosen model (no provider fallback)", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "recursive/flint-v1.1:free",
-          choices: [{ message: { content: '{"ok":true}' } }],
-          usage: { prompt_tokens: 1, completion_tokens: 2 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("k", fetchFn as never);
-    await client.generate({
-      model: "recursive/flint-v1.1:free",
-      systemInstruction: "s",
-      prompt: "p",
-      maxOutputTokens: 10,
-      format: "json",
-      signal: new AbortController().signal,
-      allowProviderFallback: false,
-    });
-    const [, init] = fetchFn.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    const body = JSON.parse(init.body as string);
-    expect(body.model).toBe("recursive/flint-v1.1:free");
-    expect(body.models).toEqual(["recursive/flint-v1.1:free"]);
-  });
-
-  it("throws with status preserved on API errors", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({ error: { code: 429, message: "rate limited" } }),
-        { status: 429, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("k", fetchFn as never);
-    await expect(
-      client.generate({
-        model: "openrouter/free",
-        systemInstruction: "s",
-        prompt: "p",
-        maxOutputTokens: 10,
-        format: "json",
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({ status: 429, message: "rate limited" });
-    expect(openRouterModel({})).toBe("recursive/flint-v1.1:free");
-    expect(openRouterModel({ OPENROUTER_MODEL: "x/y:free" })).toBe("x/y:free");
-  });
-});
-
 describe("timeout profiles by format", () => {
-  it("planning (json) keeps 12/15/12/12s inside the 60s route limit", () => {
+  it("planning (json) keeps 12/38s inside the 60s route limit", () => {
     const p = timeoutProfile("json");
     expect(p).toEqual({
       primaryMs: 12_000,
-      fallbackMs: 15_000,
-      nvidiaMs: 12_000,
-      openRouterMs: 12_000,
+      fallbackMs: 38_000,
       deadlineMs: 55_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
+      p.primaryMs + p.fallbackMs,
     ).toBeLessThan(60_000);
   });
-  it("generation (text) is 8/20/15/12s with a 57s deadline", () => {
+  it("generation (text) is 8/44s with a 57s deadline", () => {
     const p = timeoutProfile("text");
     expect(p).toEqual({
       primaryMs: 8_000,
-      fallbackMs: 20_000,
-      nvidiaMs: 15_000,
-      openRouterMs: 12_000,
+      fallbackMs: 44_000,
       deadlineMs: 57_000,
     });
     expect(
-      p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
+      p.primaryMs + p.fallbackMs,
     ).toBeLessThan(p.deadlineMs);
     expect(p.deadlineMs).toBeLessThan(60_000);
   });
@@ -651,88 +499,6 @@ describe("empty AI responses are retryable", () => {
     expect(client.generate).toHaveBeenCalledTimes(2);
   });
 
-  it("OpenRouter empty content throws 503, reasoning is not content", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "vendor/reasoner:free",
-          choices: [
-            {
-              message: { content: null, reasoning: "thinking..." },
-              finish_reason: "length",
-            },
-          ],
-          usage: { prompt_tokens: 123, completion_tokens: 456 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("k", fetchFn as never);
-    await expect(
-      client.generate({
-        model: "openrouter/free",
-        systemInstruction: "s",
-        prompt: "p",
-        maxOutputTokens: 32768,
-        format: "text",
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toMatchObject({
-      status: 503,
-      message: expect.stringContaining("empty response"),
-    });
-    // Diagnostics: model, finish_reason, choices, usage, reasoning
-    // presence/length — but never the reasoning text itself.
-    let caught: unknown;
-    try {
-      await client.generate({
-        model: "openrouter/free",
-        systemInstruction: "s",
-        prompt: "p",
-        maxOutputTokens: 32768,
-        format: "text",
-        signal: new AbortController().signal,
-      });
-    } catch (e) {
-      caught = e;
-    }
-    const msg = (caught as Error).message;
-    expect(msg).toContain("http=200");
-    expect(msg).toContain("model=vendor/reasoner:free");
-    expect(msg).toContain("finish_reason=length");
-    expect(msg).toContain("choices=1");
-    expect(msg).toContain("prompt_tokens=123");
-    expect(msg).toContain("completion_tokens=456");
-    expect(msg).toContain("reasoning=11 chars");
-    expect(msg).toContain("reasoning_content=absent");
-    expect(msg).not.toContain("thinking...");
-  });
-
-  it("OpenRouter caps max_tokens at 8000, sends no reasoning field", async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          model: "vendor/model:free",
-          choices: [{ message: { content: "SUMMARY: ok" } }],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    const client = createOpenRouterClient("k", fetchFn as never);
-    await client.generate({
-      model: "openrouter/free",
-      systemInstruction: "s",
-      prompt: "p",
-      maxOutputTokens: 32768,
-      format: "text",
-      signal: new AbortController().signal,
-    });
-    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    const body = JSON.parse(init.body as string);
-    expect(body.max_tokens).toBe(8_000);
-    expect(body.reasoning).toBeUndefined();
-    expect(body.response_format).toBeUndefined();
-  });
 });
 
 describe("Gemini overload retry", () => {
@@ -762,7 +528,7 @@ describe("Gemini overload retry", () => {
     expect(client.generate).toHaveBeenCalledTimes(2);
   });
 
-  it("retries overloaded fallback once before advancing to OpenRouter", async () => {
+  it("retries overloaded fallback once, then errors honestly", async () => {
     const seen: string[] = [];
     const gemini = mockClient(async ({ model }) => {
       seen.push(model);
@@ -771,25 +537,22 @@ describe("Gemini overload retry", () => {
       }
       throw Object.assign(new Error("503 unavailable"), { status: 503 });
     });
-    const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
-    );
-    const result = await generateJson({
-      systemInstruction: "s",
-      prompt: "p",
-      schema: planSchema,
-      maxOutputTokens: 100,
-      client: gemini,
-      openRouterClient: openRouter,
-      env: { OPENROUTER_API_KEY: "test-key" },
-      overloadRetryDelayMs: 0,
-    });
+    await expect(
+      generateJson({
+        systemInstruction: "s",
+        prompt: "p",
+        schema: planSchema,
+        maxOutputTokens: 100,
+        client: gemini,
+        env: {},
+        overloadRetryDelayMs: 0,
+      }),
+    ).rejects.toThrow(/Both free AI models are busy/);
     expect(seen).toEqual([
       "gemini-3.8-flash",
       "gemini-3.5-flash-lite",
       "gemini-3.5-flash-lite",
     ]);
-    expect(result.provider).toBe("openrouter");
   });
 
   it("does not retry quota errors on the same step", async () => {
@@ -812,370 +575,5 @@ describe("Gemini overload retry", () => {
     });
     expect(seen).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
     expect(result.usedFallback).toBe(true);
-  });
-});
-
-describe("openRouterModels fallback list", () => {
-  it("defaults to Flint and lists provider-side fallbacks deduped", () => {
-    expect(openRouterModels("recursive/flint-v1.1:free")).toEqual([
-      "recursive/flint-v1.1:free",
-      "prime-intellect/intellect-4:free",
-      "z-ai/glm-5.3:free",
-    ]);
-    // Custom env model leads the list; duplicates are removed.
-    expect(openRouterModels("custom/model:free")[0]).toBe("custom/model:free");
-    expect(
-      openRouterModels("google/gemma-4-31b-it:free").filter(
-        (m) => m === "google/gemma-4-31b-it:free",
-      ),
-    ).toHaveLength(1);
-  });
-});
-
-describe("NVIDIA Nemotron third fallback", () => {
-  it("chain order: Gemini quota -> Flash-Lite overload -> NVIDIA success, OpenRouter untouched", async () => {
-    const gemini = mockClient(async ({ model }) => {
-      if (model === "gemini-3.8-flash") {
-        throw Object.assign(new Error("429 quota"), { status: 429 });
-      }
-      throw Object.assign(new Error("503 high demand"), { status: 503 });
-    });
-    const nvidia = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "nvidia/nemotron-3.5-lightning-30b-a3b"),
-    );
-    const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
-    );
-    const result = await generateJson({
-      systemInstruction: "s",
-      prompt: "p",
-      schema: planSchema,
-      maxOutputTokens: 100,
-      client: gemini,
-      nvidiaClient: nvidia,
-      openRouterClient: openRouter,
-      env: { NVIDIA_API_KEY: "nv-key", OPENROUTER_API_KEY: "or-key" },
-      overloadRetryDelayMs: 0,
-    });
-    expect(result.provider).toBe("nvidia");
-    expect(result.usedFallback).toBe(true);
-    expect(result.usage.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
-    expect(nvidia.generate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      }),
-    );
-    expect(openRouter.generate).not.toHaveBeenCalled();
-  });
-
-  it("skips NVIDIA when no key, falls to OpenRouter; diagnostics name the Nemotron model when it fails", async () => {
-    const gemini = mockClient(async () => {
-      throw Object.assign(new Error("429 quota"), { status: 429 });
-    });
-    const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
-    );
-    const skipped = await generateJson({
-      systemInstruction: "s",
-      prompt: "p",
-      schema: planSchema,
-      maxOutputTokens: 100,
-      client: gemini,
-      openRouterClient: openRouter,
-      env: { OPENROUTER_API_KEY: "or-key" },
-    });
-    expect(skipped.provider).toBe("openrouter");
-
-    const failingNvidia = mockClient(async () => {
-      throw Object.assign(new Error("503 unavailable"), { status: 503 });
-    });
-    const failingOpenRouter = mockClient(async () => {
-      throw Object.assign(new Error("aborted"), { name: "AbortError" });
-    });
-    const error = await generateJson({
-      systemInstruction: "s",
-      prompt: "p",
-      schema: planSchema,
-      maxOutputTokens: 100,
-      client: gemini,
-      nvidiaClient: failingNvidia,
-      openRouterClient: failingOpenRouter,
-      env: { NVIDIA_API_KEY: "nv-key", OPENROUTER_API_KEY: "or-key" },
-      overloadRetryDelayMs: 0,
-    }).then(
-      (): Error => {
-        throw new Error("expected rejection");
-      },
-      (e: unknown) => e as Error,
-    );
-    expect(error.message).toContain("All free AI providers are busy");
-    expect(error.message).toContain(
-      "nvidia/nemotron-3.5-lightning-30b-a3b: overloaded",
-    );
-    expect(error.message).toContain("recursive/flint-v1.1:free: timeout after");
-  });
-
-  it("nvidiaModel defaults to Nemotron Lightning, env overrides; configured check", () => {
-    expect(nvidiaModel({})).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
-    expect(
-      nvidiaModel({ NVIDIA_MODEL: "nvidia/nemotron-3-ultra-550b-a55b" }),
-    ).toBe("nvidia/nemotron-3-ultra-550b-a55b");
-    expect(isNvidiaConfigured({})).toBe(false);
-    expect(isNvidiaConfigured({ NVIDIA_API_KEY: " nvapi-x " })).toBe(true);
-  });
-});
-
-describe("createNvidiaClient", () => {
-  const sse = (chunks: unknown[]) =>
-    chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") +
-    "data: [DONE]\n\n";
-  const sseResponse = (body: string, status = 200) =>
-    new Response(body, {
-      status,
-      headers: { "Content-Type": "text/event-stream" },
-    });
-  const gen = (client: ReturnType<typeof createNvidiaClient>, format: "json" | "text" = "json") =>
-    client.generate({
-      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      systemInstruction: "sys",
-      prompt: "hello",
-      maxOutputTokens: 32768,
-      format,
-      signal: new AbortController().signal,
-    });
-
-  it("streams SSE, accumulates delta.content, ignores reasoning, maps usage/model", async () => {
-    const fetchFn = vi.fn(async () =>
-      sseResponse(
-        sse([
-          {
-            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-            choices: [{ delta: { reasoning_content: "thinking hard" } }],
-          },
-          { choices: [{ delta: { content: '{"ok":' } }] },
-          { choices: [{ delta: { content: "true}" }, finish_reason: "stop" }] },
-          { choices: [], usage: { prompt_tokens: 11, completion_tokens: 22 } },
-        ]),
-      ),
-    );
-    const client = createNvidiaClient("nvapi-secret", fetchFn as never);
-    const result = await gen(client);
-    expect(result.text).toBe('{"ok":true}');
-    expect(result.usage).toEqual({
-      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      inputTokens: 11,
-      outputTokens: 22,
-    });
-    const [url, init] = fetchFn.mock.calls[0] as unknown as [
-      string,
-      RequestInit,
-    ];
-    expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions");
-    expect((init.headers as Record<string, string>).Authorization).toBe(
-      "Bearer nvapi-secret",
-    );
-    const body = JSON.parse(init.body as string);
-    expect(body.model).toBe("nvidia/nemotron-3.5-lightning-30b-a3b");
-    expect(body.max_tokens).toBe(16_384);
-    expect(body.stream).toBe(true);
-    expect(body.stream_options).toEqual({ include_usage: true });
-    expect(body.top_p).toBe(0.95);
-    expect(body.chat_template_kwargs).toEqual({ enable_thinking: true });
-    expect(body.temperature).toBe(0.7);
-    expect(body.reasoning_budget).toBe(512);
-    expect(body.response_format).toEqual({ type: "json_object" });
-    expect(body.messages).toHaveLength(2);
-  });
-
-  it("parses SSE lines split across network reads", async () => {
-    const payload = sse([
-      { choices: [{ delta: { content: "SUMMARY: split " } }] },
-      { choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] },
-    ]);
-    const bytes = new TextEncoder().encode(payload);
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        // Split mid-line and mid-JSON.
-        controller.enqueue(bytes.slice(0, 17));
-        controller.enqueue(bytes.slice(17, 61));
-        controller.enqueue(bytes.slice(61));
-        controller.close();
-      },
-    });
-    const fetchFn = vi.fn(
-      async () =>
-        new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        }),
-    );
-    const client = createNvidiaClient("k", fetchFn as never);
-    const result = await gen(client, "text");
-    expect(result.text).toBe("SUMMARY: split ok");
-  });
-
-  it("retries bare (no extras, no response_format) on HTTP 400", async () => {
-    let calls = 0;
-    const fetchFn = vi.fn(async () => {
-      calls++;
-      if (calls === 1) {
-        return new Response(
-          JSON.stringify({ error: { message: "chat_template_kwargs unsupported" } }),
-          { status: 400, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return sseResponse(
-        sse([{ choices: [{ delta: { content: '{"ok":true}' } }] }]),
-      );
-    });
-    const client = createNvidiaClient("k", fetchFn as never);
-    const result = await gen(client);
-    expect(result.text).toBe('{"ok":true}');
-    expect(calls).toBe(2);
-    const [, secondInit] = fetchFn.mock.calls[1] as unknown as [
-      string,
-      RequestInit,
-    ];
-    const secondBody = JSON.parse(secondInit.body as string);
-    expect(secondBody.response_format).toBeUndefined();
-    expect(secondBody.chat_template_kwargs).toBeUndefined();
-    expect(secondBody.reasoning_budget).toBeUndefined();
-    expect(secondBody.stream_options).toBeUndefined();
-    expect(secondBody.stream).toBe(true);
-  });
-
-  it("text format omits response_format; HTTP errors preserve status; mid-stream error throws", async () => {
-    const okFetch = vi.fn(async () =>
-      sseResponse(sse([{ choices: [{ delta: { content: "SUMMARY: ok" } }] }])),
-    );
-    const client = createNvidiaClient("k", okFetch as never);
-    await gen(client, "text");
-    const [, init] = okFetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(JSON.parse(init.body as string).response_format).toBeUndefined();
-
-    const rateLimited = createNvidiaClient(
-      "k",
-      vi.fn(async () =>
-        new Response(JSON.stringify({ error: { message: "rate limited" } }), {
-          status: 429,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ) as never,
-    );
-    await expect(gen(rateLimited, "text")).rejects.toMatchObject({
-      status: 429,
-      message: "rate limited",
-    });
-
-    const midStream = createNvidiaClient(
-      "k",
-      vi.fn(async () =>
-        sseResponse(
-          sse([
-            { choices: [{ delta: { content: "partial" } }] },
-            { error: { code: 503, message: "engine overloaded" } },
-          ]),
-        ),
-      ) as never,
-    );
-    await expect(gen(midStream, "text")).rejects.toMatchObject({
-      status: 503,
-      message: "engine overloaded",
-    });
-  });
-
-  it("strips inline <think> blocks from streamed content", async () => {
-    const client = createNvidiaClient(
-      "k",
-      vi.fn(async () =>
-        sseResponse(
-          sse([
-            { choices: [{ delta: { content: "<think>plan the site</think>SUMMARY: ok" } }] },
-          ]),
-        ),
-      ) as never,
-    );
-    const result = await gen(client, "text");
-    expect(result.text).toBe("SUMMARY: ok");
-  });
-
-  it("handles non-SSE application/json responses", async () => {
-    const client = createNvidiaClient(
-      "k",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-            choices: [{ message: { content: '{"ok":true}' }, finish_reason: "stop" }],
-            usage: { prompt_tokens: 3, completion_tokens: 4 },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      ) as never,
-    );
-    const result = await gen(client);
-    expect(result.text).toBe('{"ok":true}');
-    expect(result.usage).toEqual({
-      model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-      inputTokens: 3,
-      outputTokens: 4,
-    });
-  });
-
-  it("retries bare on HTTP 422", async () => {
-    let calls = 0;
-    const fetchFn = vi.fn(async () => {
-      calls++;
-      if (calls === 1) {
-        return new Response(JSON.stringify({ error: { message: "unprocessable" } }), {
-          status: 422,
-          headers: { "Content-Type": "application/json" },
-        });
-      }
-      return sseResponse(sse([{ choices: [{ delta: { content: "SUMMARY: ok" } }] }]));
-    });
-    const client = createNvidiaClient("k", fetchFn as never);
-    const result = await gen(client, "text");
-    expect(result.text).toBe("SUMMARY: ok");
-    expect(calls).toBe(2);
-    const [, secondInit] = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
-    const secondBody = JSON.parse(secondInit.body as string);
-    expect(secondBody.stream_options).toBeUndefined();
-    expect(secondBody.chat_template_kwargs).toBeUndefined();
-  });
-
-  it("empty streamed content is 503 with diagnostics, reasoning never leaked", async () => {
-    const empty = createNvidiaClient(
-      "k",
-      vi.fn(async () =>
-        sseResponse(
-          sse([
-            {
-              model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-              choices: [
-                {
-                  delta: { content: null, reasoning_content: "thinking..." },
-                  finish_reason: "length",
-                },
-              ],
-            },
-            { choices: [], usage: { prompt_tokens: 5, completion_tokens: 6 } },
-          ]),
-        ),
-      ) as never,
-    );
-    let caught: unknown;
-    try {
-      await gen(empty, "text");
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toMatchObject({ status: 503 });
-    const msg = (caught as Error).message;
-    expect(msg).toContain("NVIDIA NIM returned an empty response");
-    expect(msg).toContain("finish_reason=length");
-    expect(msg).toContain("contentChars=0");
-    expect(msg).toContain("reasoningChars=11");
-    expect(msg).not.toContain("thinking...");
   });
 });

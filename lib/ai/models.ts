@@ -19,8 +19,6 @@ export const MODEL_CHOICE_IDS = [
   "auto",
   "gemini-flash",
   "gemini-flash-lite",
-  "nemotron-super",
-  "glm-free",
 ] as const;
 
 export type ModelChoiceId = (typeof MODEL_CHOICE_IDS)[number];
@@ -28,13 +26,9 @@ export type ModelChoiceId = (typeof MODEL_CHOICE_IDS)[number];
 /** A concrete model in the chain (everything except "auto"). */
 export type ConcreteModelId = Exclude<ModelChoiceId, "auto">;
 
-export type ModelProvider = "gemini" | "nvidia" | "openrouter";
-
 export interface ModelOption {
   id: ModelChoiceId;
   label: string;
-  /** Null for "auto" (it spans every provider). */
-  provider: ModelProvider | null;
   description: string;
 }
 
@@ -42,33 +36,18 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   {
     id: "auto",
     label: "Auto (recommended)",
-    provider: null,
     description:
       "Best available free model, with automatic fallback if one is busy.",
   },
   {
     id: "gemini-flash",
     label: "Gemini 3.8 Flash",
-    provider: "gemini",
     description: "Highest quality, but a small free daily quota (~20/day).",
   },
   {
     id: "gemini-flash-lite",
     label: "Gemini 3.5 Flash-Lite",
-    provider: "gemini",
     description: "Fast, with a much larger free daily quota (~500/day).",
-  },
-  {
-    id: "nemotron-super",
-    label: "NVIDIA Nemotron 3.5 Lightning",
-    provider: "nvidia",
-    description: "Generous free limits, but slow on NVIDIA free endpoint.",
-  },
-  {
-    id: "glm-free",
-    label: "Flint 1.1 (free)",
-    provider: "openrouter",
-    description: "Capable free model via OpenRouter (~50 requests/day).",
   },
 ] as const;
 
@@ -76,8 +55,6 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
 export const DEFAULT_MODEL_ORDER: readonly ConcreteModelId[] = [
   "gemini-flash",
   "gemini-flash-lite",
-  "nemotron-super",
-  "glm-free",
 ] as const;
 
 export const DEFAULT_MODEL_CHOICE: ModelChoiceId = "auto";
@@ -115,30 +92,14 @@ export function orderedModelIds(
 }
 
 /**
- * Whether a model's provider key is present in env. "auto" is
- * available when any provider is configured. Server-side only in
+ * Whether the Gemini API key is present in env. Server-side only in
  * practice (env never reaches the browser), but pure for tests.
  */
 export function isModelConfigured(
-  id: ModelChoiceId,
+  _id: ModelChoiceId,
   env: Record<string, string | undefined>,
 ): boolean {
-  const has = (name: string) => Boolean(env[name]?.trim());
-  switch (id) {
-    case "auto":
-      return (
-        has("GEMINI_API_KEY") ||
-        has("NVIDIA_API_KEY") ||
-        has("OPENROUTER_API_KEY")
-      );
-    case "gemini-flash":
-    case "gemini-flash-lite":
-      return has("GEMINI_API_KEY");
-    case "nemotron-super":
-      return has("NVIDIA_API_KEY");
-    case "glm-free":
-      return has("OPENROUTER_API_KEY");
-  }
+  return Boolean(env.GEMINI_API_KEY?.trim());
 }
 
 /**
@@ -152,7 +113,7 @@ export function fallbackNotice(input: {
   usedFallback: boolean;
   /** Catalog id of the step that answered, when known. */
   actualChoice?: ConcreteModelId | null;
-  /** Raw provider model name that answered (usage record). */
+  /** Raw model name that answered (usage record). */
   actualModel?: string | null;
   /** Why the first-choice model failed (sanitized, short). */
   reason?: string | null;
