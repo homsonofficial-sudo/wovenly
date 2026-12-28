@@ -9,30 +9,38 @@ It is a portfolio project built phase by phase to a production standard:
 no fake features, no feature shown as working before it actually works.
 The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
 
-## Status: Milestone 1 — foundation, auth, dashboard
+## Status: Milestone 2 — project creation and management
 
-**What works now** (once Supabase is connected, see below):
+Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
+
+**What works now:**
 
 - Landing page with the Wovenly design system (dark violet/mint).
 - Email + password registration, email verification, login, password reset.
 - Google sign-in through Supabase Auth.
-- Protected dashboard shell — signed-out visitors are redirected to login.
+- Protected dashboard — signed-out visitors are redirected to login.
+- **Project management**: create a website project (name, description,
+  prompt brief — prefilled from the landing composer), list/search/sort
+  your projects, open a project page, edit its brief, duplicate it, and
+  delete it with type-to-confirm. All mutations are server actions scoped
+  to the owner, with Postgres RLS as the backstop.
 - Database schema with Row Level Security on all 9 tables
   (`supabase/migrations/0001_init.sql`): profiles, projects, project files,
   versions, AI conversations/messages, assets, usage records, sharing.
+- Cross-user RLS verification script + guide:
+  [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
+  (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
 
 **What's next:**
 
-- **Milestone 2** — project creation and management (create, rename,
-  duplicate, delete), persistence, RLS verified with a second account.
 - **Milestone 3** — Gemini planning + generation: a prompt produces
   validated React files.
 - Later milestones: three-panel workspace (file explorer, Monaco editor,
   Sandpack preview), AI editing with a repair loop, version
   compare/restore, ZIP export, production hardening.
 
-Project creation is Milestone 2 and AI generation is Milestone 3 — the
-dashboard intentionally does not pretend otherwise.
+AI generation is Milestone 3 and the editing workspace is Milestone 4 —
+the project page says so plainly instead of faking an editor.
 
 ## Run locally
 
