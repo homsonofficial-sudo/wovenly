@@ -442,7 +442,7 @@ async function runAiChain<T>(
     );
     throw new AiError(
       "invalid_output",
-      `The AI returned output Wovenly couldn't use (${lastProblem}). Nothing was saved — please try again.`,
+      `The AI returned output Wovenly couldn't use (${lastProblem}; model ${step.model}, ${lastInvalidText.length} chars, starts: ${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 160)))}). Nothing was saved — please try again.`,
       step.model,
     );
   }
