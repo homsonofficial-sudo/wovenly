@@ -37,20 +37,20 @@ export async function createProjectAction(
   if (!ctx.ok) return { ok: false, error: ctx.error };
 
   const name = parsed.data.name || deriveProjectName(parsed.data.prompt);
-  const { data, error } = await ctx.supabase
+  const id = crypto.randomUUID();
+  const { error } = await ctx.supabase
     .from("projects")
     .insert({
+      id,
       owner_id: ctx.user.id,
       name,
       description: parsed.data.description,
       prompt: parsed.data.prompt,
       status: "draft",
-    })
-    .select("id")
-    .single();
+    });
   if (error) return { ok: false, error: `Could not create project: ${error.message}` };
   revalidatePath("/dashboard");
-  return { ok: true, id: data.id };
+  return { ok: true, id };
 }
 
 export async function updateProjectAction(
@@ -125,19 +125,19 @@ export async function duplicateProjectAction(
     return { ok: false, error: "Project not found, or you don't have access to it." };
 
   const copyName = `${source.name} copy`.slice(0, 120);
-  const { data, error } = await ctx.supabase
+  const copyId = crypto.randomUUID();
+  const { error } = await ctx.supabase
     .from("projects")
     .insert({
+      id: copyId,
       owner_id: ctx.user.id,
       name: copyName,
       description: source.description,
       prompt: source.prompt,
       status: "draft",
-    })
-    .select("id")
-    .single();
+    });
   if (error)
     return { ok: false, error: `Could not duplicate project: ${error.message}` };
   revalidatePath("/dashboard");
-  return { ok: true, id: data.id, message: "Project duplicated." };
+  return { ok: true, id: copyId, message: "Project duplicated." };
 }
