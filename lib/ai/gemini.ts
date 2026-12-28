@@ -367,7 +367,7 @@ export interface StepFailure {
 }
 
 function shortDetail(text: string): string {
-  return sanitizeForLog(text).replace(/\s+/g, " ").trim().slice(0, 80);
+  return sanitizeForLog(text).replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
 function classifyStepFailure(
@@ -417,9 +417,9 @@ export function formatStepFailures(failures: StepFailure[]): string {
         case "timeout":
           return `${f.model}: timeout after ${formatElapsed(f.elapsedMs)}`;
         case "empty_response":
-          return `${f.model}: empty response`;
+          return `${f.model}: empty response${f.detail ? ` (${f.detail})` : ""}`;
         case "overloaded":
-          return `${f.model}: overloaded${f.detail ? ` (${f.detail})` : ""}`;
+          return `${f.model}: overloaded (503 high demand)`;
         case "invalid_output":
           return `${f.model}: invalid output${f.detail ? ` (${f.detail})` : ""}`;
         default:
