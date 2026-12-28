@@ -105,6 +105,20 @@ export function isQuotaError(error: unknown): boolean {
   );
 }
 
+/** 503/UNAVAILABLE = model overloaded (common on free tier) — fallback-worthy. */
+export function isOverloadedError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { status?: number; code?: number; message?: string };
+  if (e.status === 503 || e.code === 503) return true;
+  const message = (e.message ?? "").toLowerCase();
+  return (
+    message.includes('"code":503') ||
+    message.includes("unavailable") ||
+    message.includes("high demand") ||
+    message.includes("overloaded")
+  );
+}
+
 /** Map an unknown SDK error to a safe, honest AiError (never leaks the key). */
 export function mapGeminiError(error: unknown, model: string): AiError {
   if (error instanceof AiError) return error;
@@ -216,7 +230,7 @@ export async function generateJson<T>(
         timeoutMs,
       );
     } catch (error) {
-      if (isQuotaError(error) && !usedFallback && model !== fallback) {
+      if ((isQuotaError(error) || isOverloadedError(error)) && !usedFallback && model !== fallback) {
         model = fallback;
         usedFallback = true;
         continue;
