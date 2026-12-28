@@ -279,7 +279,7 @@ describe("OpenRouter third fallback", () => {
     // Usage records the actual model the free router picked.
     expect(result.usage.model).toBe("some/free-model:free");
     expect(openRouter.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "z-ai/glm-5.3:free" }),
+      expect.objectContaining({ model: "recursive/flint-v1.1:free" }),
     );
   });
 
@@ -332,7 +332,7 @@ describe("OpenRouter third fallback", () => {
     // Per-step diagnostics: why each provider failed, not just the last.
     expect(error.message).toContain("gemini-3.8-flash: quota");
     expect(error.message).toContain("gemini-3.5-flash-lite: overloaded");
-    expect(error.message).toContain("z-ai/glm-5.3:free: timeout after");
+    expect(error.message).toContain("recursive/flint-v1.1:free: timeout after");
   });
 
   it("keeps quota copy when all failures are quota", async () => {
@@ -368,7 +368,7 @@ describe("OpenRouter third fallback", () => {
       (e: unknown) => e as Error,
     );
     expect(quotaError.message).toContain(
-      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; z-ai/glm-5.3:free: quota",
+      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; recursive/flint-v1.1:free: quota",
     );
   });
 
@@ -397,7 +397,7 @@ describe("OpenRouter third fallback", () => {
     expect(error.kind).toBe("invalid_output");
     expect(error.message).toContain("couldn't use");
     expect(error.message).not.toContain("gemini-3.8-flash");
-    expect(error.message).not.toContain("z-ai/glm-5.3:free");
+    expect(error.message).not.toContain("recursive/flint-v1.1:free");
   });
 
   it("single-provider failure message has no step summary", async () => {
@@ -481,7 +481,7 @@ describe("createOpenRouterClient", () => {
     expect(body.models).toEqual([
       "openrouter/free",
       "prime-intellect/intellect-4:free",
-      "nvidia/nemotron-3.5-lightning:free",
+      "z-ai/glm-5.3:free",
     ]);
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(body.messages).toHaveLength(2);
@@ -505,7 +505,7 @@ describe("createOpenRouterClient", () => {
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ status: 429, message: "rate limited" });
-    expect(openRouterModel({})).toBe("z-ai/glm-5.3:free");
+    expect(openRouterModel({})).toBe("recursive/flint-v1.1:free");
     expect(openRouterModel({ OPENROUTER_MODEL: "x/y:free" })).toBe("x/y:free");
   });
 });
@@ -697,7 +697,7 @@ describe("Gemini overload retry", () => {
       throw Object.assign(new Error("503 unavailable"), { status: 503 });
     });
     const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
     );
     const result = await generateJson({
       systemInstruction: "s",
@@ -741,11 +741,11 @@ describe("Gemini overload retry", () => {
 });
 
 describe("openRouterModels fallback list", () => {
-  it("defaults to GLM and lists provider-side fallbacks deduped", () => {
-    expect(openRouterModels("z-ai/glm-5.3:free")).toEqual([
-      "z-ai/glm-5.3:free",
+  it("defaults to Flint and lists provider-side fallbacks deduped", () => {
+    expect(openRouterModels("recursive/flint-v1.1:free")).toEqual([
+      "recursive/flint-v1.1:free",
       "prime-intellect/intellect-4:free",
-      "nvidia/nemotron-3.5-lightning:free",
+      "z-ai/glm-5.3:free",
     ]);
     // Custom env model leads the list; duplicates are removed.
     expect(openRouterModels("custom/model:free")[0]).toBe("custom/model:free");
@@ -769,7 +769,7 @@ describe("NVIDIA Nemotron third fallback", () => {
       okResult(JSON.stringify(validPlan), "nvidia/nemotron-3.5-lightning-30b-a3b"),
     );
     const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
     );
     const result = await generateJson({
       systemInstruction: "s",
@@ -798,7 +798,7 @@ describe("NVIDIA Nemotron third fallback", () => {
       throw Object.assign(new Error("429 quota"), { status: 429 });
     });
     const openRouter = mockClient(async () =>
-      okResult(JSON.stringify(validPlan), "z-ai/glm-5.3:free"),
+      okResult(JSON.stringify(validPlan), "recursive/flint-v1.1:free"),
     );
     const skipped = await generateJson({
       systemInstruction: "s",
@@ -837,7 +837,7 @@ describe("NVIDIA Nemotron third fallback", () => {
     expect(error.message).toContain(
       "nvidia/nemotron-3.5-lightning-30b-a3b: overloaded",
     );
-    expect(error.message).toContain("z-ai/glm-5.3:free: timeout after");
+    expect(error.message).toContain("recursive/flint-v1.1:free: timeout after");
   });
 
   it("nvidiaModel defaults to Nemotron Lightning, env overrides; configured check", () => {

@@ -53,7 +53,7 @@ describe("usage summary", () => {
   it("aggregates totals, kinds, tokens and models", () => {
     const summary = summarizeUsage([
       row({}),
-      row({ kind: "generate", model: "z-ai/glm-5.3:free" }),
+      row({ kind: "generate", model: "recursive/flint-v1.1:free" }),
       row({ kind: "edit", success: false, input_tokens: null }),
       row({ kind: "unknown-kind", model: null, output_tokens: null }),
     ]);

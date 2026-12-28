@@ -30,7 +30,7 @@ import {
  * free endpoints (NVIDIA_MODEL, default
  * nvidia/nemotron-3.5-lightning-30b-a3b, ~40 req/min ceiling) when
  * NVIDIA_API_KEY is set -> OpenRouter free models (OPENROUTER_MODEL,
- * default z-ai/glm-5.3:free with provider-side free-model fallbacks,
+ * default recursive/flint-v1.1:free with provider-side free-model fallbacks,
  * ~50 req/day) when OPENROUTER_API_KEY is set.
  * Quota/overload/timeout advances the chain.
  * Invalid output gets one repair retry per provider with the
@@ -439,7 +439,7 @@ function formatElapsed(elapsedMs: number): string {
 
 /**
  * Compact per-step summary, e.g. "gemini-3.8-flash: quota;
- * gemini-3.5-flash-lite: timeout after 35s; z-ai/glm-5.3:free: empty
+ * gemini-3.5-flash-lite: timeout after 35s; recursive/flint-v1.1:free: empty
  * response". Without this, only the last provider's failure was
  * visible live and earlier steps (quota? timeout? overload?) were
  * undiagnosable.

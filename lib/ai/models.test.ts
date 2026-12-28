@@ -43,7 +43,7 @@ const MODEL_BY_CHOICE: Record<ConcreteModelId, string> = {
   "gemini-flash": "gemini-3.8-flash",
   "gemini-flash-lite": "gemini-3.5-flash-lite",
   "nemotron-super": "nvidia/nemotron-3.5-lightning-30b-a3b",
-  "glm-free": "z-ai/glm-5.3:free",
+  "glm-free": "recursive/flint-v1.1:free",
 };
 
 describe("model catalog", () => {
@@ -131,9 +131,9 @@ describe("model catalog", () => {
         choice: "auto",
         usedFallback: true,
         actualChoice: "glm-free",
-        actualModel: "z-ai/glm-5.3:free",
+        actualModel: "recursive/flint-v1.1:free",
       }),
-    ).toContain("GLM 5.3 (free)");
+    ).toContain("Flint 1.1 (free)");
   });
 });
 
@@ -219,7 +219,7 @@ describe("user-chosen model chain order", () => {
     ]);
     expect(result.usedFallback).toBe(true);
     expect(result.actualModelChoice).toBe("gemini-flash");
-    expect(result.fallbackNotice).toContain("GLM 5.3 (free) was busy");
+    expect(result.fallbackNotice).toContain("Flint 1.1 (free) was busy");
     expect(result.fallbackNotice).toContain("Gemini 3.8 Flash");
   });
 
@@ -247,7 +247,7 @@ describe("user-chosen model chain order", () => {
         env: { GEMINI_API_KEY: "g-key" },
         client: clients.client,
       }),
-    ).rejects.toThrow(/GLM 5\.3 \(free\) isn't configured/);
+    ).rejects.toThrow(/Flint 1\.1 \(free\) isn't configured/);
     expect(calls).toEqual([]);
   });
 });

@@ -13,12 +13,12 @@ import type { GeminiCallResult, GeminiClient } from "./gemini";
  * OPENROUTER_MODEL can override the primary without a code change.
  */
 
-export const OPENROUTER_DEFAULT_MODEL = "z-ai/glm-5.3:free";
+export const OPENROUTER_DEFAULT_MODEL = "recursive/flint-v1.1:free";
 
 /** Provider-side fallback models, tried by OpenRouter in order. */
 export const OPENROUTER_FALLBACK_MODELS = [
   "prime-intellect/intellect-4:free",
-  "nvidia/nemotron-3.5-lightning:free",
+  "z-ai/glm-5.3:free",
   "google/gemma-4-31b-it:free",
 ] as const;
 

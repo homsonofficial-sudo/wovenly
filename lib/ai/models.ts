@@ -65,7 +65,7 @@ export const MODEL_OPTIONS: readonly ModelOption[] = [
   },
   {
     id: "glm-free",
-    label: "GLM 5.3 (free)",
+    label: "Flint 1.1 (free)",
     provider: "openrouter",
     description: "Capable free model via OpenRouter (~50 requests/day).",
   },

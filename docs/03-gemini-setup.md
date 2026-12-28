@@ -28,7 +28,7 @@ three, for **Production and Preview** (the default):
 | `NVIDIA_API_KEY` | optional — free key from build.nvidia.com (see §3a) |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3.5-lightning-30b-a3b` (optional; this is the default) |
 | `OPENROUTER_API_KEY` | optional — free key from openrouter.ai (see §3b) |
-| `OPENROUTER_MODEL` | `z-ai/glm-5.3:free` (optional; this is the default) |
+| `OPENROUTER_MODEL` | `recursive/flint-v1.1:free` (optional; this is the default) |
 
 Then **Deployments → latest → ⋯ → Redeploy** so the new variables are
 picked up.
@@ -104,7 +104,7 @@ account; varies by model and throttling is possible).
 1. Create a free account at [openrouter.ai](https://openrouter.ai) and
    generate an API key (no payment method needed for `:free` models).
 2. Add `OPENROUTER_API_KEY` in Vercel (Production + Preview), and
-   optionally `OPENROUTER_MODEL` — default `z-ai/glm-5.3:free`, a
+   optionally `OPENROUTER_MODEL` — default `recursive/flint-v1.1:free`, a
    specific strong free coding model. (The `openrouter/free` router
    returned empty responses live, so it is no longer the default.)
    Each request also sends OpenRouter's `models` fallback array —
