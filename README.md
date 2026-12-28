@@ -9,7 +9,7 @@ It is a portfolio project built phase by phase to a production standard:
 no fake features, no feature shown as working before it actually works.
 The full plan is in [`docs/00-phase-0-architecture-plan.md`](docs/00-phase-0-architecture-plan.md).
 
-## Status: Milestone 5 — AI editing chat and repair
+## Status: Milestone 6 — version history, restore and ZIP export
 
 Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
 
@@ -58,14 +58,28 @@ Live at https://wovenly-gamma.vercel.app (Google sign-in verified).
   preview itself errors, a **Fix with AI** button sends the error to
   `POST /api/ai/repair` for a minimal fix. Unsaved manual edits block
   AI edits until saved, so neither overwrites the other.
+- **Version history + ZIP export** (Milestone 6): the workspace has
+  a **Versions** tab listing every snapshot (generation, manual
+  save, AI edit, restore) newest first, with the current one
+  marked. Restoring a version re-validates its snapshot, makes it
+  live, and appends it as a brand-new version ("Restored version
+  N") — history is append-only, nothing is ever deleted. Unsaved
+  manual edits block restore until saved. **Export ZIP** (workspace
+  header + project page, `GET /api/projects/[id]/export`,
+  owner-scoped) downloads the saved files as a runnable Vite +
+  React + TypeScript project: the exported `package.json` gains
+  the Vite build tooling the stored allowlisted copy lacks, plus a
+  `vite.config.ts` and run instructions if missing — unzip,
+  `npm install`, `npm run dev`.
 - Cross-user RLS verification script + guide:
   [`docs/02-rls-verification.md`](docs/02-rls-verification.md)
   (`node scripts/verify-rls.mjs`, two test accounts, anon key only).
 
 **What's next:**
 
-- Later milestones: visual element selection, assets, version
-  compare/restore, ZIP export, production hardening.
+- Later milestones: visual element selection and asset uploads
+  (deferred from Milestone 6 — not built yet), version compare
+  (diff view), production hardening.
 
 ## Run locally
 

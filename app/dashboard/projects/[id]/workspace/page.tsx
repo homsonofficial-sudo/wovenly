@@ -9,6 +9,7 @@ import {
   projectIdSchema,
   type ProjectListItem,
 } from "@/lib/validations/project";
+import type { VersionSummary } from "@/lib/workspace/versions";
 
 export const metadata: Metadata = { title: "Workspace" };
 
@@ -81,6 +82,23 @@ export default async function WorkspacePage({
       }));
   }
 
+  // Version history (Milestone 6), newest first. Snapshot contents
+  // stay server-side; only the file count crosses to the client.
+  const { data: versionRows } = await supabase
+    .from("project_versions")
+    .select("version_number, summary, created_at, snapshot")
+    .eq("project_id", id)
+    .order("version_number", { ascending: false })
+    .limit(100);
+  const initialVersions: VersionSummary[] = (versionRows ?? []).map(
+    (row) => ({
+      versionNumber: row.version_number as number,
+      summary: row.summary as string,
+      createdAt: row.created_at as string,
+      fileCount: Array.isArray(row.snapshot) ? row.snapshot.length : 0,
+    }),
+  );
+
   if (files.length === 0) {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-start justify-center px-4 py-16 sm:px-6">
@@ -117,6 +135,7 @@ export default async function WorkspacePage({
         status={project.status}
         initialFiles={files}
         initialMessages={initialMessages}
+        initialVersions={initialVersions}
       />
     </main>
   );

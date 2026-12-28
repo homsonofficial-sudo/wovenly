@@ -62,6 +62,19 @@ export default async function ProjectPage({
     size: (row.content as string).length,
   }));
 
+  // Version history summary (Milestone 6): count + latest save time.
+  const { count: versionCount } = await supabase
+    .from("project_versions")
+    .select("id", { count: "exact", head: true })
+    .eq("project_id", id);
+  const { data: latestVersion } = await supabase
+    .from("project_versions")
+    .select("version_number, created_at")
+    .eq("project_id", id)
+    .order("version_number", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
   return (
     <DashboardShell label={label} email={user.email}>
       <Link
@@ -83,6 +96,13 @@ export default async function ProjectPage({
           <p className="mt-2 font-mono text-xs text-muted-foreground">
             created {formatDate(project.created_at)} · updated{" "}
             {formatDate(project.updated_at)}
+            {versionCount
+              ? ` · ${versionCount} ${versionCount === 1 ? "version" : "versions"}${
+                  latestVersion
+                    ? ` · last saved ${formatDate(latestVersion.created_at as string)}`
+                    : ""
+                }`
+              : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">

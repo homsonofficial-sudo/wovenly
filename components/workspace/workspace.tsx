@@ -12,9 +12,11 @@ import {
   ArrowLeft,
   CheckCircle2,
   Code2,
+  Download,
   Eye,
   FileCode2,
   Files,
+  History,
   Loader2,
   Monitor,
   RefreshCw,
@@ -25,6 +27,7 @@ import {
   Tablet,
 } from "lucide-react";
 import { saveProjectFilesAction } from "@/actions/workspace";
+import { restoreVersionAction } from "@/actions/versions";
 import { StatusBadge } from "@/components/projects/project-ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -37,6 +40,10 @@ import {
   toSandpackFiles,
   type WorkspaceFile,
 } from "@/lib/workspace/sandpack";
+import {
+  formatVersionLabel,
+  type VersionSummary,
+} from "@/lib/workspace/versions";
 
 // Monaco loads its editor from a CDN in the browser; never SSR it.
 const Editor = dynamic(() => import("@monaco-editor/react"), {
@@ -50,7 +57,7 @@ const Editor = dynamic(() => import("@monaco-editor/react"), {
 });
 
 type Device = "desktop" | "tablet" | "mobile";
-type MobileTab = "preview" | "code" | "files" | "ai";
+type MobileTab = "preview" | "code" | "files" | "ai" | "versions";
 
 const DEVICE_WIDTH: Record<Device, string> = {
   desktop: "100%",
@@ -139,12 +146,14 @@ export function Workspace({
   status,
   initialFiles,
   initialMessages,
+  initialVersions,
 }: {
   projectId: string;
   projectName: string;
   status: ProjectStatus;
   initialFiles: WorkspaceFile[];
   initialMessages: ChatMessage[];
+  initialVersions: VersionSummary[];
 }) {
   // File list is state: AI edits can add new files.
   const [filePaths, setFilePaths] = useState<string[]>(() =>
@@ -170,7 +179,7 @@ export function Workspace({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [leftView, setLeftView] = useState<"files" | "ai">("ai");
+  const [leftView, setLeftView] = useState<"files" | "ai" | "versions">("ai");
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [instruction, setInstruction] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
@@ -180,6 +189,12 @@ export function Workspace({
     text: string;
   } | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const [versions, setVersions] = useState<VersionSummary[]>(initialVersions);
+  const [restoring, setRestoring] = useState<number | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<VersionSummary | null>(
+    null,
+  );
+  const restoreDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const el = chatScrollRef.current;
@@ -233,6 +248,15 @@ export function Workspace({
       }
       setSaved(nextSaved);
       setDrafts(nextDrafts);
+      setVersions((prev) => [
+        {
+          versionNumber: result.versionNumber,
+          summary: `Manual edit: ${result.saved.map((f) => f.path).join(", ")}`,
+          createdAt: new Date().toISOString(),
+          fileCount: filePaths.length,
+        },
+        ...prev.filter((v) => v.versionNumber !== result.versionNumber),
+      ]);
       setNotice(
         `Saved as version ${result.versionNumber}.${
           result.notes.length ? ` ${result.notes.join(" ")}` : ""
@@ -310,6 +334,24 @@ export function Workspace({
         ),
       );
       if (changedFiles.length > 0) setActivePath(changedFiles[0].path);
+      if (typeof data.versionNumber === "number") {
+        const versionNumber = data.versionNumber;
+        setVersions((prev) => [
+          {
+            versionNumber,
+            summary:
+              kind === "repair"
+                ? "AI repair: fixed preview error"
+                : `AI edit: ${trimmed.slice(0, 120)}`,
+            createdAt: new Date().toISOString(),
+            fileCount: new Set([
+              ...filePaths,
+              ...changedFiles.map((f) => f.path),
+            ]).size,
+          },
+          ...prev.filter((v) => v.versionNumber !== versionNumber),
+        ]);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -331,6 +373,65 @@ export function Workspace({
       setLastFailed({ kind, text: trimmed });
     } finally {
       setAiBusy(false);
+    }
+  }
+
+  const restoreBlockedReason = isDirty
+    ? "You have unsaved manual edits. Save them first so restoring doesn't overwrite your work."
+    : null;
+
+  async function handleRestore(version: VersionSummary) {
+    if (restoring !== null) return;
+    if (restoreBlockedReason) {
+      setError(restoreBlockedReason);
+      return;
+    }
+    setRestoring(version.versionNumber);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await restoreVersionAction(
+        projectId,
+        version.versionNumber,
+      );
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      const restored = Object.fromEntries(
+        result.files.map((f) => [f.path, f.content]),
+      );
+      setSaved(restored);
+      setDrafts(restored);
+      setFilePaths(
+        result.files.map((f) => f.path).sort((a, b) => a.localeCompare(b)),
+      );
+      setActivePath((prev) =>
+        result.files.some((f) => f.path === prev)
+          ? prev
+          : (result.files.find((f) => f.path === "src/App.tsx")?.path ??
+            result.files[0]?.path ??
+            ""),
+      );
+      setVersions((prev) => [
+        result.version,
+        ...prev.filter(
+          (v) => v.versionNumber !== result.version.versionNumber,
+        ),
+      ]);
+      setNotice(
+        `Restored version ${version.versionNumber} as version ${result.version.versionNumber}.${
+          result.notes.length ? ` ${result.notes.join(" ")}` : ""
+        }`,
+      );
+      setTab("preview");
+    } catch {
+      setError(
+        "Restoring failed unexpectedly. Your current files are unchanged — try again.",
+      );
+    } finally {
+      setRestoring(null);
+      setPendingRestore(null);
     }
   }
 
@@ -357,7 +458,8 @@ export function Workspace({
       type="button"
       onClick={() => {
         setTab(value);
-        if (value === "files" || value === "ai") setLeftView(value);
+        if (value === "files" || value === "ai" || value === "versions")
+          setLeftView(value);
       }}
       aria-pressed={tab === value}
       className={cn(
@@ -413,6 +515,30 @@ export function Workspace({
               {deviceButton("mobile", "Mobile", Smartphone)}
             </div>
             <RefreshPreviewButton />
+            {isDirty ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled
+                title="Save your changes first — export downloads the saved files"
+              >
+                <Download className="size-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Export ZIP</span>
+              </Button>
+            ) : (
+              <Button
+                asChild
+                variant="secondary"
+                size="sm"
+                title="Download this website as a ZIP"
+              >
+                <a href={`/api/projects/${projectId}/export`} download>
+                  <Download className="size-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Export ZIP</span>
+                </a>
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -447,27 +573,37 @@ export function Workspace({
           {tabButton("code", "Code", Code2)}
           {tabButton("files", "Files", Files)}
           {tabButton("ai", "AI", Sparkles)}
+          {tabButton("versions", "Versions", History)}
         </div>
 
         {/* Panels */}
         <div className="grid min-h-0 flex-1 lg:grid-cols-[300px_minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
-          {/* Left column: Files | AI Chat */}
+          {/* Left column: Files | AI Chat | Versions */}
           <section
-            aria-label={leftView === "ai" ? "AI chat" : "Project files"}
+            aria-label={
+              leftView === "ai"
+                ? "AI chat"
+                : leftView === "versions"
+                  ? "Version history"
+                  : "Project files"
+            }
             className={cn(
               "min-h-[60dvh] flex-col border-r border-border bg-panel lg:min-h-0",
-              tab === "files" || tab === "ai" ? "flex" : "hidden lg:flex",
+              tab === "files" || tab === "ai" || tab === "versions"
+                ? "flex"
+                : "hidden lg:flex",
             )}
           >
             <div
               className="flex gap-1 border-b border-border p-2"
               role="group"
-              aria-label="Files or AI chat"
+              aria-label="Files, AI chat or versions"
             >
               {(
                 [
                   ["files", "Files", Files],
                   ["ai", "AI Chat", Sparkles],
+                  ["versions", "Versions", History],
                 ] as const
               ).map(([value, label, Icon]) => (
                 <button
@@ -526,6 +662,94 @@ export function Workspace({
                   Save stores them as a new version.
                 </p>
               </nav>
+            ) : leftView === "versions" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  Every generation, save and AI edit is kept as a version.
+                  Restoring one makes it live again as a new version —
+                  nothing in history is ever deleted.
+                </p>
+                {restoreBlockedReason && (
+                  <p className="mt-3 rounded-[10px] border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-accent" role="status">
+                    {restoreBlockedReason}
+                  </p>
+                )}
+                {versions.length === 0 ? (
+                  <p className="mt-4 text-sm text-muted-foreground">
+                    No versions yet. Generate, save or AI-edit the website
+                    and its history will appear here.
+                  </p>
+                ) : (
+                  <ul className="mt-3 space-y-2">
+                    {versions.map((version, index) => {
+                      const isCurrent = index === 0;
+                      return (
+                        <li
+                          key={version.versionNumber}
+                          className="rounded-[10px] border border-border bg-elevated px-3 py-2.5"
+                        >
+                          <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                            Version {version.versionNumber}
+                            {isCurrent && (
+                              <span className="rounded-full bg-mint/15 px-2 py-0.5 font-mono text-[11px] text-mint">
+                                current
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
+                            {version.summary}
+                          </p>
+                          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                            {new Date(version.createdAt).toLocaleString(
+                              "en-IN",
+                              {
+                                day: "numeric",
+                                month: "short",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              },
+                            )}{" "}
+                            · {version.fileCount}{" "}
+                            {version.fileCount === 1 ? "file" : "files"}
+                          </p>
+                          {!isCurrent && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              className="mt-2"
+                              disabled={
+                                restoring !== null ||
+                                restoreBlockedReason !== null
+                              }
+                              title={
+                                restoreBlockedReason ??
+                                `Restore version ${version.versionNumber}`
+                              }
+                              onClick={() => {
+                                setPendingRestore(version);
+                                restoreDialogRef.current?.showModal();
+                              }}
+                            >
+                              {restoring === version.versionNumber ? (
+                                <Loader2
+                                  className="size-4 animate-spin"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <History className="size-4" aria-hidden="true" />
+                              )}
+                              {restoring === version.versionNumber
+                                ? "Restoring…"
+                                : "Restore"}
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
                 <div
@@ -717,6 +941,50 @@ export function Workspace({
             />
           </section>
         </div>
+
+        <dialog
+          ref={restoreDialogRef}
+          aria-labelledby="restore-version-title"
+          className="w-[min(92vw,28rem)] rounded-2xl border border-border bg-panel p-6 text-foreground backdrop:bg-black/70"
+          onClose={() => setPendingRestore(null)}
+        >
+          <h2 id="restore-version-title" className="text-lg font-semibold">
+            Restore{" "}
+            {pendingRestore
+              ? formatVersionLabel(pendingRestore)
+              : "this version"}
+            ?
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            The live files will be replaced with this version and the
+            preview will update. Your current version stays in history,
+            so you can restore it back at any time.
+          </p>
+          <div className="mt-6 flex justify-end gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={restoring !== null}
+              onClick={() => restoreDialogRef.current?.close()}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={restoring !== null || !pendingRestore}
+              onClick={() => {
+                const version = pendingRestore;
+                restoreDialogRef.current?.close();
+                if (version) void handleRestore(version);
+              }}
+            >
+              {restoring !== null && (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              )}
+              Restore version
+            </Button>
+          </div>
+        </dialog>
       </div>
     </SandpackProvider>
   );

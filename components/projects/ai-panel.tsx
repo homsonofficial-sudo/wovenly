@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   Eye,
   FileCode2,
   Loader2,
@@ -300,12 +301,25 @@ export function AiPanel({
               Open the workspace to see a live preview beside the code —
               edits preview instantly and save as a new version.
             </p>
-            <Button asChild variant="mint" className="mt-4">
-              <Link href={`/dashboard/projects/${projectId}/workspace`}>
-                <Eye className="size-4" aria-hidden="true" />
-                Open workspace / Preview
-              </Link>
-            </Button>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Button asChild variant="mint">
+                <Link href={`/dashboard/projects/${projectId}/workspace`}>
+                  <Eye className="size-4" aria-hidden="true" />
+                  Open workspace / Preview
+                </Link>
+              </Button>
+              <Button asChild variant="secondary">
+                <a href={`/api/projects/${projectId}/export`} download>
+                  <Download className="size-4" aria-hidden="true" />
+                  Export ZIP
+                </a>
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              The ZIP is a runnable Vite + React project: unzip, then
+              <span className="font-mono"> npm install</span> and
+              <span className="font-mono"> npm run dev</span>.
+            </p>
           </div>
         )}
       </CardContent>
