@@ -278,14 +278,14 @@ export function timeoutProfile(format: AiFormat): TimeoutProfile {
     ? {
         primaryMs: 8_000,
         fallbackMs: 20_000,
-        nvidiaMs: 15_000,
+        nvidiaMs: 8_000,
         openRouterMs: 12_000,
         deadlineMs: 57_000,
       }
     : {
         primaryMs: 12_000,
         fallbackMs: 15_000,
-        nvidiaMs: 12_000,
+        nvidiaMs: 6_000,
         openRouterMs: 12_000,
         deadlineMs: 55_000,
       };

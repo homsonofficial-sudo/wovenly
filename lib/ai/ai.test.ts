@@ -511,12 +511,12 @@ describe("createOpenRouterClient", () => {
 });
 
 describe("timeout profiles by format", () => {
-  it("planning (json) keeps 12/15/12/12s inside the 60s route limit", () => {
+  it("planning (json) keeps 12/15/6/12s inside the 60s route limit", () => {
     const p = timeoutProfile("json");
     expect(p).toEqual({
       primaryMs: 12_000,
       fallbackMs: 15_000,
-      nvidiaMs: 12_000,
+      nvidiaMs: 6_000,
       openRouterMs: 12_000,
       deadlineMs: 55_000,
     });
@@ -524,12 +524,12 @@ describe("timeout profiles by format", () => {
       p.primaryMs + p.fallbackMs + p.nvidiaMs + p.openRouterMs,
     ).toBeLessThan(60_000);
   });
-  it("generation (text) is 8/20/15/12s with a 57s deadline", () => {
+  it("generation (text) is 8/20/8/12s with a 57s deadline", () => {
     const p = timeoutProfile("text");
     expect(p).toEqual({
       primaryMs: 8_000,
       fallbackMs: 20_000,
-      nvidiaMs: 15_000,
+      nvidiaMs: 8_000,
       openRouterMs: 12_000,
       deadlineMs: 57_000,
     });
