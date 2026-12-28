@@ -41,15 +41,15 @@ export const FILE_SEQUENCE: readonly SequenceFile[] = [
   },
   {
     path: "src/App.tsx",
-    maxChars: 6_000,
-    maxOutputTokens: 2_600,
+    maxChars: 3_500,
+    maxOutputTokens: 1_600,
     instruction:
       "The whole site in one component file: every planned section with real specific copy, sticky header with anchor nav + mobile menu, 1-2 simple React-state interactions (tabs/accordion/form success state). Icons from lucide-react only. Class names must match the stylesheet you will write next (semantic kebab-case). TypeScript strict-safe, no unused imports, no external images.",
   },
   {
     path: "src/styles.css",
-    maxChars: 4_000,
-    maxOutputTokens: 1_800,
+    maxChars: 2_500,
+    maxOutputTokens: 1_200,
     instruction:
       "Plain CSS for the App.tsx class names already written: CSS variables from the plan palette, concise grouped selectors, no comments, responsive mobile-first media queries, hover/focus states, smooth scroll. Google Fonts @import allowed. No Tailwind or frameworks.",
   },

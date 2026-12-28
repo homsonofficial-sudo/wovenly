@@ -118,7 +118,7 @@ export function createOpenRouterClient(
             ...(withExtras
               ? {
                   stream_options: { include_usage: true },
-                  reasoning: { effort: "low", exclude: true },
+                  reasoning: { effort: "minimal", exclude: true },
                   // JSON mode only for planning; generation is plain
                   // text in a delimiter file format — forcing
                   // json_object there breaks multi-file code output.
