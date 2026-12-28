@@ -119,6 +119,11 @@ export function isOverloadedError(error: unknown): boolean {
   );
 }
 
+export function isTimeoutError(error: unknown): boolean {
+  const name = (error as { name?: string })?.name ?? "";
+  return name === "AbortError" || name === "TimeoutError";
+}
+
 /** Map an unknown SDK error to a safe, honest AiError (never leaks the key). */
 export function mapGeminiError(error: unknown, model: string): AiError {
   if (error instanceof AiError) return error;
@@ -129,8 +134,7 @@ export function mapGeminiError(error: unknown, model: string): AiError {
       model,
     );
   }
-  const name = (error as { name?: string })?.name ?? "";
-  if (name === "AbortError" || name === "TimeoutError") {
+  if (isTimeoutError(error)) {
     return new AiError(
       "timeout",
       "The AI took too long to respond. Please try again.",
@@ -161,7 +165,10 @@ function extractJson(text: string): unknown {
   return JSON.parse(candidate);
 }
 
-const DEFAULT_TIMEOUT_MS = 55_000;
+// Primary gets a short leash: an overloaded free-tier model queues for a
+// long time before answering, so fail fast and fall back to Flash-Lite.
+const PRIMARY_TIMEOUT_MS = 20_000;
+const FALLBACK_TIMEOUT_MS = 35_000;
 
 async function callWithTimeout(
   client: GeminiClient,
@@ -207,7 +214,7 @@ export async function generateJson<T>(
     );
   }
   const client = options.client ?? createGeminiClient(apiKey);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutOverride = options.timeoutMs;
 
   let model = primary;
   let usedFallback = false;
@@ -227,10 +234,11 @@ export async function generateJson<T>(
           maxOutputTokens: options.maxOutputTokens,
           signal: new AbortController().signal,
         },
-        timeoutMs,
+        timeoutOverride ??
+          (usedFallback ? FALLBACK_TIMEOUT_MS : PRIMARY_TIMEOUT_MS),
       );
     } catch (error) {
-      if ((isQuotaError(error) || isOverloadedError(error)) && !usedFallback && model !== fallback) {
+      if ((isQuotaError(error) || isOverloadedError(error) || isTimeoutError(error)) && !usedFallback && model !== fallback) {
         model = fallback;
         usedFallback = true;
         continue;
