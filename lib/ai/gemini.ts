@@ -331,29 +331,132 @@ function isRetryable(error: unknown): boolean {
   return isQuotaError(error) || isOverloadedError(error) || isTimeoutError(error);
 }
 
+export type StepFailureKind =
+  | "quota"
+  | "timeout"
+  | "overloaded"
+  | "empty_response"
+  | "invalid_output"
+  | "upstream";
+
+/** One provider step's failure, kept for the final error summary. */
+export interface StepFailure {
+  provider: AiProvider;
+  model: string;
+  kind: StepFailureKind;
+  /** Short sanitized detail (~80 chars max), never key-shaped. */
+  detail: string;
+  elapsedMs: number;
+}
+
+function shortDetail(text: string): string {
+  return sanitizeForLog(text).replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+function classifyStepFailure(
+  step: ChainStep,
+  error: unknown,
+  elapsedMs: number,
+): StepFailure {
+  const raw =
+    error instanceof Error ? error.message : String(error ?? "unknown error");
+  const kind: StepFailureKind = /empty response/i.test(raw)
+    ? "empty_response"
+    : isQuotaError(error)
+      ? "quota"
+      : isTimeoutError(error)
+        ? "timeout"
+        : isOverloadedError(error)
+          ? "overloaded"
+          : "upstream";
+  return {
+    provider: step.provider,
+    model: step.model,
+    kind,
+    detail: shortDetail(raw),
+    elapsedMs,
+  };
+}
+
+function formatElapsed(elapsedMs: number): string {
+  return elapsedMs >= 1_000
+    ? `${Math.round(elapsedMs / 1_000)}s`
+    : `${elapsedMs}ms`;
+}
+
+/**
+ * Compact per-step summary, e.g. "gemini-3.8-flash: quota;
+ * gemini-3.5-flash-lite: timeout after 35s; openrouter/free: empty
+ * response". Without this, only the last provider's failure was
+ * visible live and earlier steps (quota? timeout? overload?) were
+ * undiagnosable.
+ */
+export function formatStepFailures(failures: StepFailure[]): string {
+  return failures
+    .map((f) => {
+      switch (f.kind) {
+        case "quota":
+          return `${f.model}: quota`;
+        case "timeout":
+          return `${f.model}: timeout after ${formatElapsed(f.elapsedMs)}`;
+        case "empty_response":
+          return `${f.model}: empty response`;
+        case "overloaded":
+          return `${f.model}: overloaded${f.detail ? ` (${f.detail})` : ""}`;
+        case "invalid_output":
+          return `${f.model}: invalid output${f.detail ? ` (${f.detail})` : ""}`;
+        default:
+          return `${f.model}: upstream${f.detail ? ` (${f.detail})` : ""}`;
+      }
+    })
+    .join("; ");
+}
+
+function isRetryableFailure(failure: StepFailure): boolean {
+  return (
+    failure.kind === "quota" ||
+    failure.kind === "timeout" ||
+    failure.kind === "overloaded" ||
+    failure.kind === "empty_response"
+  );
+}
+
 /**
  * Final failure after the chain is exhausted. Quota-only failures keep
  * the quota copy; anything else says plainly that every free provider
- * is busy/at its limit, with sanitized upstream detail for diagnosis.
+ * is busy/at their limit. When more than one provider was tried, the
+ * message (and server log) carries a per-step failure summary so it
+ * is visible why each provider failed, not just the last one.
+ * Single-provider failures keep their previous message unchanged.
  */
 function finalChainError(
-  errors: unknown[],
+  failures: StepFailure[],
+  lastError: unknown,
   model: string,
-  providersTried: number,
 ): AiError {
-  const last = errors[errors.length - 1];
-  if (errors.every((e) => isQuotaError(e))) {
-    return mapGeminiError(last, model);
+  const summary = failures.length > 1 ? formatStepFailures(failures) : null;
+  if (summary) {
+    console.error(`[wovenly-ai] chain failed: ${summary}`);
   }
-  if (providersTried > 1 && isRetryable(last)) {
-    const mapped = mapGeminiError(last, model);
+  if (failures.length > 0 && failures.every((f) => f.kind === "quota")) {
+    const mapped = mapGeminiError(lastError, model);
+    return summary
+      ? new AiError(mapped.kind, `${mapped.message} (${summary})`, model)
+      : mapped;
+  }
+  const lastFailure = failures[failures.length - 1];
+  if (summary && lastFailure && isRetryableFailure(lastFailure)) {
+    const mapped = mapGeminiError(lastError, model);
     return new AiError(
       mapped.kind,
-      `All free AI providers are busy or at their limit right now. Please try again in a few minutes. (${mapped.message})`,
+      `All free AI providers are busy or at their limit right now. Please try again in a few minutes. (${summary})`,
       model,
     );
   }
-  return mapGeminiError(last, model);
+  const mapped = mapGeminiError(lastError, model);
+  return summary
+    ? new AiError(mapped.kind, `${mapped.message} (${summary})`, model)
+    : mapped;
 }
 
 /**
@@ -413,7 +516,8 @@ async function runAiChain<T>(
   }
 
   const startedAt = Date.now();
-  const errors: unknown[] = [];
+  const failures: StepFailure[] = [];
+  let lastError: unknown = null;
   let stepIndex = 0;
   let repairedOnStep = false;
   let prompt = options.prompt;
@@ -426,16 +530,20 @@ async function runAiChain<T>(
     if (!options.timeoutMs) {
       const remaining = timeouts.deadlineMs - (Date.now() - startedAt);
       if (remaining <= 1_000) {
-        throw finalChainError(
-          [...errors, Object.assign(new Error("deadline"), { name: "AbortError" })],
-          step.model,
-          stepIndex + 1,
+        const deadlineError = Object.assign(
+          new Error("chain deadline reached"),
+          { name: "AbortError" },
         );
+        failures.push(
+          classifyStepFailure(step, deadlineError, Date.now() - startedAt),
+        );
+        throw finalChainError(failures, deadlineError, step.model);
       }
       timeoutMs = Math.min(timeoutMs, remaining);
     }
 
     let result: GeminiCallResult;
+    const callStartedAt = Date.now();
     try {
       result = await callWithTimeout(
         step.client,
@@ -450,14 +558,17 @@ async function runAiChain<T>(
         timeoutMs,
       );
     } catch (error) {
-      errors.push(error);
+      lastError = error;
+      failures.push(
+        classifyStepFailure(step, error, Date.now() - callStartedAt),
+      );
       if (isRetryable(error) && stepIndex < steps.length - 1) {
         stepIndex++;
         repairedOnStep = false;
         prompt = options.prompt;
         continue;
       }
-      throw finalChainError(errors, step.model, stepIndex + 1);
+      throw finalChainError(failures, lastError, step.model);
     }
 
     if (!result.text.trim()) {
@@ -468,14 +579,17 @@ async function runAiChain<T>(
         new Error(`${step.model} returned an empty response`),
         { status: 503 },
       );
-      errors.push(emptyError);
+      lastError = emptyError;
+      failures.push(
+        classifyStepFailure(step, emptyError, Date.now() - callStartedAt),
+      );
       if (stepIndex < steps.length - 1 && call < MAX_CALLS - 1) {
         stepIndex++;
         repairedOnStep = false;
         prompt = options.prompt;
         continue;
       }
-      throw finalChainError(errors, step.model, stepIndex + 1);
+      throw finalChainError(failures, lastError, step.model);
     }
 
     const validated = options.validate(result.text);
@@ -489,6 +603,13 @@ async function runAiChain<T>(
     }
     lastInvalidText = result.text;
     lastProblem = validated.problem;
+    const invalidFailure: StepFailure = {
+      provider: step.provider,
+      model: step.model,
+      kind: "invalid_output",
+      detail: shortDetail(validated.problem),
+      elapsedMs: Date.now() - callStartedAt,
+    };
 
     const retryRemainingMs =
       timeouts.deadlineMs - (Date.now() - startedAt);
@@ -506,6 +627,7 @@ async function runAiChain<T>(
       call < MAX_CALLS - 1 &&
       retryRemainingMs > MIN_RETRY_REMAINING_MS
     ) {
+      failures.push(invalidFailure);
       stepIndex++;
       repairedOnStep = false;
       prompt = options.prompt;
@@ -514,6 +636,13 @@ async function runAiChain<T>(
     // Diagnostics (server logs only): a short sanitized head/tail of
     // the unusable output so format failures are debuggable without
     // storing or surfacing the full generated content.
+    const invalidSummary =
+      failures.length > 0
+        ? formatStepFailures([...failures, invalidFailure])
+        : null;
+    if (invalidSummary) {
+      console.error(`[wovenly-ai] chain failed: ${invalidSummary}`);
+    }
     console.error(
       `[wovenly-ai] invalid_output model=${step.model} problem=${lastProblem} ` +
         `length=${lastInvalidText.length} ` +
@@ -522,7 +651,7 @@ async function runAiChain<T>(
     );
     throw new AiError(
       "invalid_output",
-      `The AI returned output Wovenly couldn't use (${lastProblem}; model ${step.model}, ${lastInvalidText.length} chars, starts: ${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 160)))}). Nothing was saved — please try again.`,
+      `The AI returned output Wovenly couldn't use (${lastProblem}; model ${step.model}, ${lastInvalidText.length} chars, starts: ${JSON.stringify(sanitizeForLog(lastInvalidText.slice(0, 160)))}).${invalidSummary ? ` Providers tried: ${invalidSummary}.` : ""} Nothing was saved — please try again.`,
       step.model,
     );
   }

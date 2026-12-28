@@ -303,19 +303,25 @@ describe("OpenRouter third fallback", () => {
     const openRouter = mockClient(async () => {
       throw Object.assign(new Error("aborted"), { name: "AbortError" });
     });
-    await expect(
-      generateJson({
-        systemInstruction: "s",
-        prompt: "p",
-        schema: planSchema,
-        maxOutputTokens: 100,
-        client: gemini,
-        openRouterClient: openRouter,
-        env: { OPENROUTER_API_KEY: "test-key" },
-      }),
-    ).rejects.toMatchObject({
-      message: expect.stringContaining("All free AI providers are busy"),
-    });
+    const error = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      openRouterClient: openRouter,
+      env: { OPENROUTER_API_KEY: "test-key" },
+    }).then(
+      (): Error => {
+        throw new Error("expected rejection");
+      },
+      (e: unknown) => e as Error,
+    );
+    expect(error.message).toContain("All free AI providers are busy");
+    // Per-step diagnostics: why each provider failed, not just the last.
+    expect(error.message).toContain("gemini-3.8-flash: quota");
+    expect(error.message).toContain("gemini-3.5-flash-lite: overloaded");
+    expect(error.message).toContain("openrouter/free: timeout after");
   });
 
   it("keeps quota copy when all failures are quota", async () => {
@@ -336,6 +342,73 @@ describe("OpenRouter third fallback", () => {
       kind: "quota",
       message: expect.stringContaining("free AI quota for today is used up"),
     });
+    const quotaError = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: mockClient(quota),
+      openRouterClient: mockClient(quota),
+      env: { OPENROUTER_API_KEY: "test-key" },
+    }).then(
+      (): Error => {
+        throw new Error("expected rejection");
+      },
+      (e: unknown) => e as Error,
+    );
+    expect(quotaError.message).toContain(
+      "gemini-3.8-flash: quota; gemini-3.5-flash-lite: quota; openrouter/free: quota",
+    );
+  });
+
+  it("invalid_output error summarises earlier provider failures", async () => {
+    const gemini = mockClient(async ({ model }) => {
+      if (model === "gemini-3.8-flash") {
+        throw Object.assign(new Error("429 quota"), { status: 429 });
+      }
+      return okResult("not json", model);
+    });
+    const openRouter = mockClient(async () => okResult("also not json"));
+    const error = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      openRouterClient: openRouter,
+      env: { OPENROUTER_API_KEY: "test-key" },
+    }).then(
+      (): AiError => {
+        throw new Error("expected rejection");
+      },
+      (e: unknown) => e as AiError,
+    );
+    expect(error.kind).toBe("invalid_output");
+    expect(error.message).toContain("gemini-3.8-flash: quota");
+    expect(error.message).toContain("gemini-3.5-flash-lite: invalid output");
+    expect(error.message).toContain("openrouter/free: invalid output");
+  });
+
+  it("single-provider failure message has no step summary", async () => {
+    const gemini = mockClient(async () => {
+      throw Object.assign(new Error("429 quota"), { status: 429 });
+    });
+    const error = await generateJson({
+      systemInstruction: "s",
+      prompt: "p",
+      schema: planSchema,
+      maxOutputTokens: 100,
+      client: gemini,
+      // Fallback == primary collapses the chain to one Gemini step.
+      env: { GEMINI_FALLBACK_MODEL: "gemini-3.8-flash" },
+    }).then(
+      (): Error => {
+        throw new Error("expected rejection");
+      },
+      (e: unknown) => e as Error,
+    );
+    expect(error.message).toContain("free AI quota for today is used up");
+    expect(error.message).not.toContain("gemini-3.8-flash: quota");
   });
 
   it("advances to next provider after repair still returns invalid output", async () => {
