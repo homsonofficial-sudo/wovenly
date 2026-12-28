@@ -16,13 +16,13 @@ Respond with ONLY a JSON object (no markdown fences, no commentary) matching exa
   "tagline": string (max 200),
   "audience": string (max 300),
   "summary": string (max 800),
-  "sections": [ { "name": string, "purpose": string, "content": string } ] (4-5 sections; content = the real copy ideas, headlines and items for that section, specific to the brief),
+  "sections": [ { "name": string (max 80 chars), "purpose": string (max 300), "content": string (max 600) } ] (4-5 sections; content = the real copy ideas, headlines and items for that section, specific to the brief),
   "design": {
     "direction": string (max 400, the visual mood and layout approach),
-    "colors": [ { "name": string, "hex": "#RRGGBB", "usage": string } ] (3-6 colors, harmonious, accessible contrast),
+    "colors": [ { "name": string (max 40), "hex": "#RRGGBB" (exact 6 hex digits), "usage": string (max 120) } ] (3-6 colors, harmonious, accessible contrast),
     "typography": string (max 300, font pairing using system/Google-font names available via CSS import)
   },
-  "features": [ string ] (3-5 concrete interactive features)
+  "features": [ string (max 160 chars each) ] (3-5 concrete interactive features)
 }
 
 Keep every string short and the whole JSON under 3,500 characters so it is never truncated. Rules: be specific to the brief (real names, services, prices or items implied by it); never use lorem ipsum; the site is front-end only, so never promise a backend, database, payments or real booking system — forms are front-end with a success state.`;

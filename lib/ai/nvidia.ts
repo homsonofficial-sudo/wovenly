@@ -70,9 +70,22 @@ export class NvidiaError extends Error {
 
 type FetchFn = typeof fetch;
 
-/** Remove inline <think>...</think> reasoning blocks some models emit in content. */
+/**
+ * Remove inline <think>...</think> reasoning blocks some models emit
+ * in content, plus orphan closing tags or unclosed trailing <think>
+ * blocks from truncated streams.
+ */
 export function stripThinkBlocks(text: string): string {
-  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trimStart();
+  let cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const orphanClose = cleaned.search(/<\/think>/i);
+  if (orphanClose >= 0) {
+    cleaned = cleaned.slice(cleaned.toLowerCase().lastIndexOf("</think>") + 8);
+  }
+  const unclosedOpen = cleaned.search(/<think>/i);
+  if (unclosedOpen >= 0) {
+    cleaned = cleaned.slice(0, unclosedOpen);
+  }
+  return cleaned.trimStart();
 }
 
 function errorFromBody(body: NvidiaChunk | null, httpStatus: number): NvidiaError {
@@ -117,10 +130,10 @@ export function createNvidiaClient(
             ...(withExtras
               ? {
                   stream_options: { include_usage: true },
-                  // Thinking OFF / zero reasoning budget: reasoning
-                  // at ~16 tok/s on the free endpoint timed out live
-                  // (2026-12-28); we want code fast. Top-level fields
-                  // in the raw HTTP body (extra_body is SDK-only).
+                  // Cap reasoning tokens: unbounded thinking at ~16 tok/s
+                  // on the free endpoint timed out live (2026-12-28).
+                  // Keep these top-level in the raw HTTP body
+                  // (extra_body is SDK-only).
                   chat_template_kwargs: { enable_thinking: true },
                   reasoning_budget: 512,
                   // JSON mode only for planning; generation is plain
@@ -265,6 +278,17 @@ export function createNvidiaClient(
         throw new NvidiaError(
           503,
           `NVIDIA NIM returned an empty response (${diag})`,
+        );
+      }
+      if (finishReason !== "stop") {
+        // Log non-stop completions (e.g. length/none) server-side so
+        // truncated JSON or missing [DONE] is diagnosable if
+        // validation subsequently rejects this response.
+        console.warn(
+          `[wovenly-ai] nvidia stream incomplete model=${responseModel || model} ` +
+            `finish_reason=${finishReason ?? "none"} chunks=${chunkCount} ` +
+            `prompt_tokens=${promptTokens ?? "?"} completion_tokens=${completionTokens ?? "?"} ` +
+            `contentChars=${rawContentChars} strippedChars=${text.length} reasoningChars=${reasoningChars}`,
         );
       }
       const result: GeminiCallResult = {
