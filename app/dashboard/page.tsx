@@ -91,8 +91,8 @@ export default async function DashboardPage({
       ) : (data ?? []).length === 0 ? (
         <Card className="mt-8 border-dashed">
           <CardContent className="flex flex-col items-center px-6 py-14 text-center">
-            <span className="flex size-14 items-center justify-center rounded-full bg-elevated">
-              <FolderOpen className="size-7 text-muted-foreground" aria-hidden="true" />
+            <span className="flex size-16 items-center justify-center rounded-full border border-mint/30 bg-mint/10 shadow-[0_0_40px_-8px_rgb(66_214_176/0.5)]">
+              <FolderOpen className="size-7 text-mint" aria-hidden="true" />
             </span>
             <h2 className="mt-5 text-xl font-semibold">No websites yet</h2>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
@@ -124,7 +124,7 @@ export default async function DashboardPage({
                   name="q"
                   defaultValue={q}
                   placeholder="Search by name, description or prompt…"
-                  className="flex h-10 w-full rounded-[10px] border border-border bg-elevated pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-11 w-full rounded-[10px] border border-border bg-elevated pl-9 pr-3 text-sm transition-all duration-200 placeholder:text-muted-foreground/70 hover:border-[#35415a] focus-visible:border-accent/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/20"
                 />
               </div>
             </div>
@@ -136,7 +136,7 @@ export default async function DashboardPage({
                 id="project-sort"
                 name="sort"
                 defaultValue={sort}
-                className="h-10 rounded-[10px] border border-border bg-elevated px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-11 rounded-[10px] border border-border bg-elevated px-3 text-sm transition-all duration-200 hover:border-[#35415a] focus-visible:border-accent/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/20"
               >
                 <option value="recent">Recently updated</option>
                 <option value="name">Name A–Z</option>
@@ -158,7 +158,7 @@ export default async function DashboardPage({
             <ul className="mt-6 grid gap-4 sm:grid-cols-2">
               {projects.map((project) => (
                 <li key={project.id}>
-                  <Card className="h-full transition-colors hover:border-accent/50">
+                  <Card className="h-full transition-all duration-300 ease-out hover:-translate-y-1 hover:border-accent/50 hover:shadow-[0_24px_48px_-20px_rgb(139_124_255/0.35)]">
                     <CardContent className="pt-6">
                       <div className="flex items-start justify-between gap-3">
                         <h2 className="min-w-0 truncate text-lg font-semibold">

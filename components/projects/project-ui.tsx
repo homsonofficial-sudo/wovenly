@@ -25,10 +25,17 @@ export function StatusBadge({ status }: { status: ProjectStatus }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] capitalize",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium capitalize",
         STATUS_STYLES[status],
       )}
     >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 rounded-full bg-current",
+          status === "generating" && "animate-pulse",
+        )}
+      />
       {status}
     </span>
   );

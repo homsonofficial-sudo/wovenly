@@ -79,7 +79,7 @@ export default async function ProjectPage({
     <DashboardShell label={label} email={user.email}>
       <Link
         href="/dashboard"
-        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        className="inline-flex min-h-10 items-center gap-1.5 text-sm text-muted-foreground transition-colors duration-200 hover:text-foreground"
       >
         <ArrowLeft className="size-4" aria-hidden="true" />
         Back to dashboard
@@ -120,7 +120,7 @@ export default async function ProjectPage({
       </div>
 
       {project.prompt ? (
-        <blockquote className="mt-6 rounded-[10px] border border-border bg-elevated px-4 py-3 leading-relaxed">
+        <blockquote className="mt-6 rounded-[12px] border-l-4 border border-accent/40 bg-accent/[0.07] px-5 py-4 text-pretty leading-relaxed">
           “{project.prompt}”
         </blockquote>
       ) : null}

@@ -101,9 +101,9 @@ export function AuthForm({
 
   const c = copy[mode];
   return (
-    <Card className="w-full max-w-md">
+    <Card className="w-full max-w-md border-accent/25 shadow-[0_32px_90px_-36px_rgb(139_124_255/0.65)]">
       <CardHeader>
-        <CardTitle className="text-xl">{c.title}</CardTitle>
+        <CardTitle className="text-2xl tracking-tight">{c.title}</CardTitle>
         <CardDescription>{c.description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 pt-6">
@@ -126,9 +126,10 @@ export function AuthForm({
         {error && (
           <p
             role="alert"
-            className="rounded-[10px] border border-red-400/30 bg-red-400/10 px-3 py-2.5 text-sm text-red-300"
+            className="flex gap-2 rounded-[10px] border border-red-400/30 bg-red-400/10 px-3 py-2.5 text-sm text-red-300"
           >
-            {error}
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
           </p>
         )}
         {success && (
@@ -221,7 +222,7 @@ export function AuthForm({
               />
             </div>
           )}
-          <Button type="submit" className="w-full" disabled={pending || !configured}>
+          <Button type="submit" size="lg" className="w-full" disabled={pending || !configured}>
             {pending ? "Working…" : c.submit}
           </Button>
         </form>

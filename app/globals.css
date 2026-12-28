@@ -39,10 +39,54 @@ body {
 }
 
 ::selection {
-  background: rgb(139 124 255 / 0.35);
+  background: rgb(139 124 255 / 0.4);
+  color: #ffffff;
+}
+
+/* Keyboard focus is always visible, even on raw links/buttons that
+   don't use the Button primitive. Mouse clicks stay ring-free. */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Thin dark scrollbars so workspace panes stay immersive. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2e3748 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2e3748;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #3d4a63;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Woven-thread backdrop for hero/auth surfaces. */
+.thread-grid {
+  background-image:
+    linear-gradient(rgb(139 124 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(66 214 176 / 0.04) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(70% 60% at 50% 0%, black, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
   [data-reveal] {
     opacity: 1 !important;
     transform: none !important;

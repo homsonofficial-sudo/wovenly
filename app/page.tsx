@@ -105,17 +105,24 @@ export default function LandingPage() {
         <section className="relative overflow-hidden">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_30rem_at_20%_-10%,rgb(139_124_255/0.18),transparent),radial-gradient(50rem_26rem_at_85%_0%,rgb(66_214_176/0.12),transparent)]"
+            className="thread-grid pointer-events-none absolute inset-0"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_32rem_at_18%_-12%,rgb(139_124_255/0.28),transparent),radial-gradient(52rem_28rem_at_88%_-4%,rgb(66_214_176/0.16),transparent),radial-gradient(40rem_20rem_at_50%_115%,rgb(139_124_255/0.10),transparent)]"
           />
           <div className="relative mx-auto w-full max-w-6xl px-4 pb-20 pt-16 sm:px-6 sm:pt-24">
             <Reveal>
-              <p className="font-mono text-sm text-mint">
+              <p className="inline-flex items-center gap-2 rounded-full border border-mint/30 bg-mint/10 px-3 py-1 font-mono text-xs text-mint">
                 Describe it. Watch it weave. Ship it.
               </p>
-              <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-6xl">
-                Weave words into websites.
+              <h1 className="mt-6 max-w-3xl text-balance text-5xl font-semibold leading-[1.04] tracking-tight sm:text-7xl">
+                Weave words into{" "}
+                <span className="bg-gradient-to-r from-accent via-[#b3a6ff] to-mint bg-clip-text text-transparent">
+                  websites.
+                </span>
               </h1>
-              <p className="mt-5 max-w-2xl text-lg leading-relaxed text-muted-foreground">
+              <p className="mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-muted-foreground sm:text-xl sm:leading-relaxed">
                 Tell Wovenly what you need — a portfolio, a café menu, a
                 landing page for your next idea — and get a real, editable
                 website back. Refine it by asking, inspect the code, and
@@ -137,7 +144,8 @@ export default function LandingPage() {
         <section id="how" className="border-t border-border">
           <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6">
             <Reveal>
-              <h2 className="text-3xl font-semibold tracking-tight">
+              <p className="font-mono text-xs uppercase tracking-[0.2em] text-mint">How it works</p>
+              <h2 className="mt-3 text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
                 From a sentence to a site you own
               </h2>
               <p className="mt-3 max-w-2xl text-muted-foreground">
@@ -148,7 +156,7 @@ export default function LandingPage() {
               {steps.map((step, i) => (
                 <li key={step.title}>
                   <Reveal delay={i * 70} className="h-full">
-                    <Card className="h-full">
+                    <Card className="h-full transition-all duration-300 ease-out hover:-translate-y-1 hover:border-accent/50 hover:shadow-[0_24px_48px_-20px_rgb(139_124_255/0.35)]">
                       <CardContent className="pt-6">
                         <p className="font-mono text-sm text-accent">
                           {String(i + 1).padStart(2, "0")}
@@ -171,7 +179,8 @@ export default function LandingPage() {
         <section className="border-t border-border bg-panel/50">
           <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6">
             <Reveal>
-              <h2 className="text-3xl font-semibold tracking-tight">
+              <p className="font-mono text-xs uppercase tracking-[0.2em] text-mint">Why Wovenly</p>
+              <h2 className="mt-3 text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
                 Built for people who ship
               </h2>
               <p className="mt-3 max-w-2xl text-muted-foreground">
@@ -183,9 +192,11 @@ export default function LandingPage() {
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {benefits.map((b, i) => (
                 <Reveal key={b.title} delay={i * 60} className="h-full">
-                  <Card className="h-full">
+                  <Card className="h-full transition-all duration-300 ease-out hover:-translate-y-1 hover:border-accent/50 hover:shadow-[0_24px_48px_-20px_rgb(139_124_255/0.35)]">
                     <CardContent className="pt-6">
-                      <b.icon className="size-6 text-mint" aria-hidden="true" />
+                      <span className="inline-flex size-11 items-center justify-center rounded-[12px] border border-mint/25 bg-mint/10">
+                        <b.icon className="size-5 text-mint" aria-hidden="true" />
+                      </span>
                       <h3 className="mt-3 text-lg font-semibold">{b.title}</h3>
                       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                         {b.body}
@@ -235,12 +246,12 @@ export default function LandingPage() {
                     Where Wovenly is today
                   </h2>
                   <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-                    Wovenly is being built in the open, milestone by
-                    milestone. Accounts and the dashboard are live in this
-                    build; project creation is next, then AI generation,
-                    the editing workspace, version history and export. Every
-                    screen you see does what it says — nothing here is a
-                    mock-up pretending to work.
+                    The full loop is live today: describe a site, approve
+                    the AI plan, generate real files, preview and edit them
+                    in the workspace — by chatting or by code — keep every
+                    version, and export the project as a ZIP. Every screen
+                    does what it says; nothing here is a mock-up pretending
+                    to work.
                   </p>
                 </div>
               </div>
@@ -248,15 +259,16 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section className="border-t border-border">
-          <div className="mx-auto w-full max-w-6xl px-4 py-20 text-center sm:px-6">
+        <section className="relative overflow-hidden border-t border-border">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(44rem_20rem_at_50%_120%,rgb(139_124_255/0.22),transparent)]" />
+          <div className="relative mx-auto w-full max-w-6xl px-4 py-24 text-center sm:px-6">
             <Reveal>
               <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
                 Your next website starts as a sentence.
               </h2>
               <p className="mx-auto mt-4 max-w-xl text-muted-foreground">
-                Create your account now, and be first in when project
-                creation opens.
+                Create your free account and weave your first website
+                today — plan, preview, edits and export included.
               </p>
               <Button asChild size="lg" className="mt-8">
                 <Link href="/register">
@@ -271,10 +283,17 @@ export default function LandingPage() {
 
       <footer className="border-t border-border">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-8 text-sm text-muted-foreground sm:px-6">
-          <Logo />
-          <p className="font-mono text-xs">
-            wovenly · weave words into websites
-          </p>
+          <div>
+            <Logo />
+            <p className="mt-2 font-mono text-xs">
+              weave words into websites
+            </p>
+          </div>
+          <nav className="flex items-center gap-5" aria-label="Footer">
+            <a href="#how" className="transition-colors hover:text-foreground">How it works</a>
+            <Link href="/login" className="transition-colors hover:text-foreground">Sign in</Link>
+            <Link href="/register" className="transition-colors hover:text-foreground">Get started</Link>
+          </nav>
         </div>
       </footer>
     </div>

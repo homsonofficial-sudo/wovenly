@@ -442,9 +442,9 @@ export function Workspace({
       aria-pressed={device === value}
       title={`${label} preview width`}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-xs font-medium transition-colors",
+        "inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.97]",
         device === value
-          ? "bg-elevated text-foreground"
+          ? "bg-elevated text-foreground shadow-[inset_0_0_0_1px_rgb(139_124_255/0.45)]"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
@@ -463,9 +463,9 @@ export function Workspace({
       }}
       aria-pressed={tab === value}
       className={cn(
-        "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] px-3 py-2 text-sm font-medium transition-colors",
+        "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 py-2 text-sm font-medium transition-all duration-200 active:scale-[0.98]",
         tab === value
-          ? "bg-elevated text-foreground"
+          ? "bg-elevated text-foreground shadow-[inset_0_-2px_0_var(--accent)]"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
@@ -498,8 +498,8 @@ export function Workspace({
           <h1 className="min-w-0 truncate text-lg font-semibold">{projectName}</h1>
           <StatusBadge status={status} />
           {isDirty && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-accent" role="status">
-              <span className="size-2 rounded-full bg-accent" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-xs font-medium text-amber-200" role="status">
+              <span className="size-2 animate-pulse rounded-full bg-amber-300" aria-hidden="true" />
               Unsaved changes ({dirtyPaths.length}{" "}
               {dirtyPaths.length === 1 ? "file" : "files"})
             </span>
@@ -612,9 +612,9 @@ export function Workspace({
                   onClick={() => setLeftView(value)}
                   aria-pressed={leftView === value}
                   className={cn(
-                    "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors",
+                    "inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-3 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.98]",
                     leftView === value
-                      ? "bg-elevated text-foreground"
+                      ? "bg-elevated text-foreground shadow-[inset_0_-2px_0_var(--accent)]"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -686,7 +686,7 @@ export function Workspace({
                       return (
                         <li
                           key={version.versionNumber}
-                          className="rounded-[10px] border border-border bg-elevated px-3 py-2.5"
+                          className="rounded-[12px] border border-border bg-elevated px-3.5 py-3 transition-colors duration-200 hover:border-accent/40"
                         >
                           <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                             Version {version.versionNumber}
@@ -768,10 +768,10 @@ export function Workspace({
                     <div
                       key={message.id}
                       className={cn(
-                        "rounded-[10px] px-3 py-2 text-sm leading-relaxed",
+                        "rounded-[14px] px-3.5 py-2.5 text-sm leading-relaxed shadow-[0_10px_24px_-16px_rgb(0_0_0/0.9)]",
                         message.role === "user"
-                          ? "ml-6 bg-accent/15 text-foreground"
-                          : "mr-6 bg-elevated text-foreground",
+                          ? "ml-8 rounded-br-[4px] border border-accent/30 bg-accent/15 text-foreground"
+                          : "mr-8 rounded-bl-[4px] border border-border bg-elevated text-foreground",
                       )}
                     >
                       <p className="whitespace-pre-wrap break-words">{message.content}</p>
@@ -785,7 +785,7 @@ export function Workspace({
                                 setActivePath(path);
                                 setTab("code");
                               }}
-                              className="rounded-full border border-border bg-panel px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                              className="min-h-7 rounded-full border border-mint/30 bg-mint/10 px-2.5 py-1 font-mono text-[11px] text-mint transition-all duration-200 hover:border-mint/60 hover:text-foreground"
                             >
                               {path}
                             </button>
@@ -827,7 +827,7 @@ export function Workspace({
                         type="button"
                         disabled={aiBusy}
                         onClick={() => void sendAi("edit", suggestion)}
-                        className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                        className="min-h-9 rounded-full border border-border bg-background/50 px-3 py-1.5 text-xs text-muted-foreground transition-all duration-200 hover:-translate-y-px hover:border-accent/50 hover:text-foreground active:scale-[0.98] disabled:opacity-50"
                       >
                         {suggestion}
                       </button>
@@ -855,7 +855,7 @@ export function Workspace({
                       rows={2}
                       maxLength={2000}
                       placeholder="Describe a change… e.g. make the hero headline bigger"
-                      className="min-h-10 flex-1 resize-none rounded-[10px] border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent/60"
+                      className="min-h-11 flex-1 resize-none rounded-[10px] border border-border bg-background px-3 py-2.5 text-sm text-foreground transition-all duration-200 placeholder:text-muted-foreground/70 hover:border-[#35415a] focus:border-accent/70 focus:outline-none focus:ring-4 focus:ring-accent/20"
                     />
                     <Button
                       type="button"
@@ -923,7 +923,7 @@ export function Workspace({
           >
             <div className="flex min-h-0 flex-1 justify-center overflow-auto p-0 sm:p-3">
               <div
-                className="flex min-h-0 w-full flex-col overflow-hidden bg-white shadow-lg transition-[max-width] duration-300 sm:rounded-[10px]"
+                className="flex min-h-0 w-full flex-col overflow-hidden bg-white shadow-[0_24px_60px_-20px_rgb(0_0_0/0.85)] ring-1 ring-white/15 transition-[max-width] duration-300 sm:rounded-[12px]"
                 style={{ maxWidth: DEVICE_WIDTH[device] }}
               >
                 <SandpackPreview

@@ -110,7 +110,7 @@ export function AiPanel({
   }
 
   return (
-    <Card className="mt-8 border-accent/40">
+    <Card className="mt-8 border-accent/40 shadow-[0_24px_60px_-28px_rgb(139_124_255/0.5)]">
       <CardContent className="pt-6">
         <p className="flex items-center gap-2 font-medium">
           <Sparkles className="size-4 text-accent" aria-hidden="true" />
@@ -205,7 +205,7 @@ export function AiPanel({
         {plan && (
           <div className="mt-6 space-y-5">
             <div>
-              <h3 className="text-xl font-semibold">{plan.siteName}</h3>
+              <h3 className="text-balance text-2xl font-semibold tracking-tight">{plan.siteName}</h3>
               <p className="mt-1 text-muted-foreground">{plan.tagline}</p>
               <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
                 {plan.summary}
@@ -222,7 +222,7 @@ export function AiPanel({
                 {plan.sections.map((section, i) => (
                   <li
                     key={`${section.name}-${i}`}
-                    className="rounded-[10px] border border-border bg-elevated px-4 py-3"
+                    className="rounded-[12px] border border-border bg-elevated px-4 py-3 transition-colors duration-200 hover:border-accent/40"
                   >
                     <p className="font-medium">
                       {i + 1}. {section.name}
@@ -245,7 +245,7 @@ export function AiPanel({
                 {plan.design.colors.map((color) => (
                   <div key={`${color.name}-${color.hex}`} className="w-28">
                     <div
-                      className="h-10 rounded-[8px] border border-border"
+                      className="h-11 rounded-[10px] border border-white/15 shadow-inner transition-transform duration-200 hover:scale-[1.03]"
                       style={{ backgroundColor: color.hex }}
                       aria-hidden="true"
                     />
@@ -283,11 +283,11 @@ export function AiPanel({
                 <span className="font-mono text-[11px] text-mint">ready</span>
               )}
             </h4>
-            <ul className="mt-2 divide-y divide-border rounded-[10px] border border-border bg-elevated">
+            <ul className="mt-2 divide-y divide-border overflow-hidden rounded-[12px] border border-border bg-elevated">
               {files.map((file) => (
                 <li
                   key={file.path}
-                  className="flex items-center justify-between px-4 py-2 font-mono text-xs"
+                  className="flex min-h-10 items-center justify-between px-4 py-2 font-mono text-xs transition-colors duration-150 hover:bg-panel"
                 >
                   <span>{file.path}</span>
                   <span className="text-muted-foreground">

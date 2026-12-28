@@ -23,14 +23,14 @@ export function DashboardShell({
         <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Workspace">
           <Link
             href="/dashboard"
-            className="flex items-center gap-2.5 rounded-[10px] bg-elevated px-3 py-2 text-sm font-medium"
+            className="flex min-h-10 items-center gap-2.5 rounded-[10px] border border-accent/25 bg-elevated px-3 py-2 text-sm font-medium"
           >
             <LayoutDashboard className="size-4 text-accent" aria-hidden="true" />
             Dashboard
           </Link>
           <Link
             href="/dashboard"
-            className="flex items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground hover:bg-elevated hover:text-foreground"
+            className="flex min-h-10 items-center gap-2.5 rounded-[10px] px-3 py-2 text-sm text-muted-foreground transition-colors duration-200 hover:bg-elevated hover:text-foreground"
           >
             <FolderOpen className="size-4" aria-hidden="true" />
             Websites
@@ -45,7 +45,7 @@ export function DashboardShell({
           <div className="flex items-center gap-3">
             <span
               aria-hidden="true"
-              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-elevated text-xs font-semibold text-mint"
+              className="flex size-9 shrink-0 items-center justify-center rounded-full border border-mint/30 bg-mint/10 text-xs font-semibold text-mint"
             >
               {initials(label)}
             </span>
